@@ -1,0 +1,68 @@
+"""Dimensional disk loading and wake measurements in the axial plane."""
+
+import numpy as np
+
+
+def dimensional_load(mean_force_over_rho_u2_d2, benchmark_cd):
+    """Convert the impulse force into drag and a disk-averaged pressure jump."""
+    diameter_m = 1.0
+    freestream_m_s = 1.0
+    density_kg_m3 = 1.225  # Standard sea-level air at 15 °C.
+    area = np.pi * diameter_m**2 / 4
+    dynamic_pressure = 0.5 * density_kg_m3 * freestream_m_s**2
+    drag = mean_force_over_rho_u2_d2 * density_kg_m3 * freestream_m_s**2 * diameter_m**2
+    jump = drag / area
+    benchmark_jump = benchmark_cd * dynamic_pressure
+    return dict(diameter_m=diameter_m, freestream_m_s=freestream_m_s,
+                density_kg_m3=density_kg_m3, projected_area_m2=area,
+                dynamic_pressure_pa=dynamic_pressure, mean_drag_n=drag,
+                mean_pressure_jump_pa=jump, benchmark_equivalent_pressure_jump_pa=benchmark_jump,
+                benchmark_drag_n=benchmark_jump*area, pressure_jump_difference_pa=jump-benchmark_jump)
+
+
+def crossing(x0, x1, v0, v1):
+    return float(x0 - v0*(x1-x0)/(v1-v0))
+
+
+def width(y, profile, level):
+    """Width between first outward crossings, starting on the centreline."""
+    mid = len(y)//2
+    residual = profile - level
+    if residual[mid] >= 0:
+        return None
+    ends = []
+    for side in (np.arange(mid, -1, -1), np.arange(mid, len(y))):
+        outside = np.flatnonzero(residual[side] >= 0)
+        if not len(outside):
+            return None
+        i, j = side[outside[0]-1:outside[0]+1]
+        ends.append(crossing(y[i], y[j], residual[i], residual[j]))
+    return ends[1] - ends[0]
+
+
+def measurements(x, y, u):
+    axis = u[len(y)//2]
+    # Select the first reversed interval close to the disk. Ignore later
+    # isolated patches when finding the end of the near-wake bubble.
+    candidates = np.flatnonzero((x > 0) & (x <= 0.5) & (axis < 0))
+    start = end = None
+    if len(candidates):
+        i = candidates[0]
+        start = float(x[i])
+        downstream = np.flatnonzero((np.arange(len(x)) > i) & (axis >= 0))
+        if len(downstream):
+            j = downstream[0]
+            end = crossing(x[j-1], x[j], axis[j-1], axis[j])
+    stations = {}
+    for station in (1, 2, 3, 4):
+        if not x[0] <= station <= x[-1]:
+            continue
+        profile = np.array([np.interp(station, x, row) for row in u])
+        uc = float(profile[len(y)//2])
+        stations[str(station)] = {
+            "centerline_u": uc,
+            "reverse_full_width_D": width(y, profile, 0),
+            "half_deficit_full_width_D": width(y, profile, (1+uc)/2),
+        }
+    return {"first_reversed_axis_sample_D": start, "recirculation_length_D": end,
+            "stations": stations}

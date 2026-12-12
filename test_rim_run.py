@@ -1,0 +1,32 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+
+class RimRunTests(unittest.TestCase):
+    def test_window_mean_interpolates_boundaries(self):
+        from rim_run import window_mean
+        times = np.array([0., .2, .7, 1.])
+        values = np.stack((2 * times, 1 + 6 * times), axis=1)
+        np.testing.assert_allclose(window_mean(times, values, .15, .85), [1, 4])
+
+    def test_run_archives_physical_particles_and_pressure(self):
+        from rim_run import run_rim
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            run_rim(12, 16, .1, .3, .15, 2, out)
+            summary = json.loads((out / "summary.json").read_text())
+            with np.load(out / "wake.npz", allow_pickle=False) as data:
+                np.testing.assert_array_equal(
+                    np.isfinite(data["rim_points"][..., 0]).sum(axis=(1, 2)),
+                    np.rint(data["t"] / .1).astype(int) * 16)
+                self.assertEqual(data["pressure_front_pa"].shape[0], 4)
+                self.assertTrue(np.isfinite(data["mean_u"]).all())
+                self.assertAlmostEqual(float(data["cd_mean"]), summary["mean_CD_p"])
+            self.assertAlmostEqual(summary["mean_CD_p"] * .6125,
+                                   summary["load_si"]["mean_pressure_jump_pa"])
+            for filename in ("drag.csv", "pressure.csv", "pressure.png", "mean_wake.png"):
+                self.assertGreater((out / filename).stat().st_size, 0)
