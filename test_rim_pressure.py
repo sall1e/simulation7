@@ -6,6 +6,44 @@ from rim_pressure import FacePressure
 
 
 class FacePressureTests(unittest.TestCase):
+    def test_3d_gust_acceleration_is_removed_from_both_faces(self):
+        model = FacePressure(8, nphi=15)
+        for t in (0., .1, .2):
+            stream = [t, -.3*t, .1*t]
+            _, pf, pb, cd = model.update(lambda p: np.zeros_like(p)+stream,
+                                          t, .1, t, transverse=stream[1:])
+            np.testing.assert_allclose([pf, pb], 0., atol=1e-12)
+            self.assertAlmostEqual(cd, 0.)
+
+    def test_solid_rotation_raises_pressure_outward(self):
+        model = FacePressure(12, nphi=16)
+        omega = .75
+        def swirl(points):
+            x, y, z = points.T
+            return np.column_stack((np.ones_like(x), -omega*z, omega*y))
+
+        r, pf, pb, cd = model.update(swirl, 0., .1, 1.)
+        expected = .5*model.density*(omega*r[:, None])**2
+        np.testing.assert_allclose(pf, np.broadcast_to(expected, pf.shape), atol=1e-12)
+        np.testing.assert_allclose(pb, pf, atol=1e-12)
+        self.assertAlmostEqual(cd, 0.)
+
+    def test_three_dimensional_strain_recovers_sector_pressures(self):
+        model = FacePressure(8, nphi=17)
+        # Potential flow phi = x + a*y + b*y*z. Its transverse velocity
+        # changes direction around the disk and is nonzero on the axis.
+        a, b = .2, .6
+        def strain(points):
+            x, y, z = points.T
+            return np.column_stack((np.ones_like(x), a+b*z, b*y))
+
+        r, pf, pb, cd = model.update(strain, 0., .1, 1.)
+        z = r[:, None]*np.sin(model.phi)
+        expected = -.5*model.density*(2*a*b*z+(b*r[:, None])**2)
+        np.testing.assert_allclose(pf, expected, atol=1e-12)
+        np.testing.assert_allclose(pb, expected, atol=1e-12)
+        self.assertAlmostEqual(cd, 0.)
+
     def test_uniform_accelerating_stream_has_zero_disturbance_pressure(self):
         model = FacePressure(10)
         for t in (0., .2, .4):

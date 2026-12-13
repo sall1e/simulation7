@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from disk_wake import Config, Wake
+from rim_wake import DEFAULT_PERTURBATION
 from wake_metrics import dimensional_load, measurements
 
 
@@ -137,7 +138,7 @@ def run(cfg, end_time, start_time, stride, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    default_results = Path(__file__).resolve().parent / "results" / "rim"
+    default_results = Path(__file__).resolve().parent / "results" / "rim3d"
     live = sub.add_parser("live", help="display the rim-shed vortons and pressure drag as they evolve")
     batch = sub.add_parser("run", help="save the rim-shedding wake, pressure and drag")
     for command in (live, batch):
@@ -147,6 +148,10 @@ def main():
         command.add_argument("--average-from", type=float, help="start of averaging (default halfway)")
         command.add_argument("--resolution", type=int, default=12, help="disk resolution (default 12)")
         command.add_argument("--nphi", type=int, default=32, help="particles per rim ring (default 32)")
+        command.add_argument("--perturbation", type=float, default=DEFAULT_PERTURBATION,
+                             help="peak startup crossflow Uy/U (default %(default)g, 0 for axial inflow)")
+        command.add_argument("--backend", choices=("auto", "numpy", "cuda"), default="auto",
+                             help="direct induction solver (auto uses CUDA when CuPy is available)")
     batch.add_argument("--output", type=Path, default=default_results)
     batch.add_argument("--frame-stride", type=int, default=4, help="steps per archived frame")
     solver = sub.add_parser("legacy-run", help="run the earlier filament impulse model")
@@ -163,7 +168,7 @@ def main():
         view = sub.add_parser(command, help="replay or export a saved run")
         view.add_argument("data", nargs="?", type=Path,
                           default=default_results / "wake.npz",
-                          help="saved wake (default: results/rim/wake.npz)")
+                          help="saved wake (default: results/rim3d/wake.npz)")
         if command == "gif":
             view.add_argument("--output", type=Path, help="default: GIF beside the input archive")
     args = parser.parse_args()
@@ -172,11 +177,12 @@ def main():
         try:
             if args.command == "live":
                 from wake_plot import live_mesh
-                live_mesh(args.resolution, args.duration, average_from, delta_tau=args.dt, nphi=args.nphi)
+                live_mesh(args.resolution, args.duration, average_from, delta_tau=args.dt, nphi=args.nphi,
+                          perturbation=args.perturbation, backend=args.backend)
             else:
                 from rim_run import run_rim
                 run_rim(args.resolution, args.nphi, args.dt, args.duration, average_from,
-                        args.frame_stride, args.output)
+                        args.frame_stride, args.output, perturbation=args.perturbation, backend=args.backend)
         except ValueError as exc:
             parser.error(str(exc))
     elif args.command == "legacy-run":

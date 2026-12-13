@@ -1,4 +1,4 @@
-"""Pressure from the unsteady Euler equations in an axisymmetric, swirl-free flow.
+"""Pressure from the unsteady Euler equations on radial paths around a disk.
 
 All sampling coordinates are in D, time in D/U_ref and velocities in U_ref.
 The two pressures are disturbance gauges relative to the undisturbed stream at
@@ -18,8 +18,8 @@ import numpy as np
 
 def _primitive(values, coordinates):
     """Cumulative trapezoidal integral starting at zero."""
-    increments = .5*(values[1:]+values[:-1])*np.diff(coordinates)
-    return np.concatenate(([0.], np.cumsum(increments)))
+    increments = .5*(values[1:]+values[:-1])*np.diff(coordinates)[:, None]
+    return np.vstack((np.zeros_like(values[:1]), np.cumsum(increments, axis=0)))
 
 
 class FacePressure:
@@ -32,7 +32,7 @@ class FacePressure:
     """
 
     def __init__(self, resolution, *, trace_offset=None, density=1.225,
-                 reference_speed=1.0):
+                 reference_speed=1.0, nphi=None):
         if not isinstance(resolution, Integral) or resolution < 2:
             raise ValueError("resolution must be an integer of at least two")
         dr = .5/resolution
@@ -59,8 +59,7 @@ class FacePressure:
         self.axis = -offset-(8-offset)*s*s
         self.bridge = np.linspace(-offset, offset, 9)
 
-        # Store sample indices once. The ring kernel can then evaluate all
-        # positions in one batch without repeated setup or separate disk solves.
+        # Sample all paths in one batch without additional disk solves.
         points = []
         def sample(x, r):
             x, r = np.broadcast_arrays(x, r)
@@ -76,18 +75,68 @@ class FacePressure:
         self.bridge_points = tuple(sample(self.bridge, rim_path+shift)
                                    for shift in (0, -self.spacing, self.spacing))
         self.x, self.r = np.array(points).T
+        self.nphi = nphi
+        if nphi is not None:
+            if not isinstance(nphi, Integral) or nphi < 4:
+                raise ValueError("use at least four pressure sectors")
+            self.phi = np.arange(nphi)*2*np.pi/nphi
+            self.er = np.stack((np.cos(self.phi), np.sin(self.phi)), axis=-1)
+            self.et = np.stack((-np.sin(self.phi), np.cos(self.phi)), axis=-1)
+            # The upstream path needs transverse derivatives of u_x at r=0.
+            axis = np.zeros((len(self.axis), 5, 3))
+            axis[..., 0] = self.axis[:, None]
+            axis[:, 1:, 1:] = self.spacing*np.array([[1,0], [-1,0], [0,1], [0,-1]])
+            rest = slice(self.axis_points.stop, None)
+            traces = np.empty((len(self.x[rest]), nphi, 3))
+            traces[..., 0] = self.x[rest, None]
+            traces[..., 1:] = self.r[rest, None, None]*self.er
+            self.points = np.concatenate((axis.reshape(-1, 3), traces.reshape(-1, 3)))
         self._time = None
         self._history = None
         self._last = None
 
-    def update(self, flow, time, dt, bulk, *, wake_head_defect=None):
-        """Return annulus centroids, front and back pressures [Pa], and Cd.
+    def _angular_derivative(self, field):
+        modes = np.fft.rfft(field, axis=1)
+        k = np.arange(modes.shape[1])
+        return np.fft.irfft(1j*k*modes, n=self.nphi, axis=1)
 
-        flow(x,r) returns (u_x,u_r) for the complete incident, bound and wake
-        flow. bulk is the instantaneous dimensionless freestream. A backward
-        difference uses the elapsed time between calls. The first snapshot
-        assumes zero disturbance acceleration. Initialize at rest when using a
-        startup ramp. A repeated time returns the cached pressure.
+    def _sample(self, flow):
+        if self.nphi is None:
+            # Retain the two-component, no-swirl interface for meridian flows.
+            ux, ur = flow(self.x, self.r)
+            ux = np.asarray(ux, float)[:, None]
+            ur = np.asarray(ur, float)[:, None]
+            return ux, ur, np.zeros_like(ux), np.zeros_like(ux[self.axis_points])
+        v = flow(self.points)
+        cut = 5*len(self.axis)
+        axis = v[:cut].reshape(-1, 5, 3)
+        grad = (axis[:, 1::2, 0]-axis[:, 2::2, 0])/(2*self.spacing)
+        cross = (axis[:, 0, 1:]*grad).sum(axis=1, keepdims=True)
+        velocity = np.empty((len(self.x), self.nphi, 3))
+        velocity[self.axis_points] = axis[:, :1]
+        velocity[self.axis_points.stop:] = v[cut:].reshape(-1, self.nphi, 3)
+        ur = (velocity[..., 1:]*self.er).sum(axis=-1)
+        ut = (velocity[..., 1:]*self.et).sum(axis=-1)
+        return velocity[..., 0], ur, ut, cross
+
+    def _azimuthal_advection(self, ur, ut):
+        # Radial Euler term u_theta/r * (d_theta u_r - u_theta).
+        # At the centre use the directional limit of the Cartesian gradient
+        # estimated from the first circle, avoiding division by r=0.
+        if self.nphi is None:
+            return 0.
+        angular = self._angular_derivative(ur)-ut
+        angular[1:] /= self.radial[1:, None]
+        angular[0] = angular[1]
+        return ut*angular
+
+    def update(self, flow, time, dt, bulk, *, wake_head_defect=None, transverse=(0., 0.)):
+        """Return radii, two disturbance pressures [Pa] and integrated Cd.
+
+        With nphi, flow(points) returns Cartesian vectors and pressures have
+        shape (nr, nphi). Without nphi, flow(x, r) gives (ux, ur) in a
+        swirl-free meridian and pressures are radial profiles. The history
+        excludes uniform stream acceleration in all three directions.
         """
         if not np.isfinite(time) or not np.isfinite(dt) or dt <= 0 or not np.isfinite(bulk):
             raise ValueError("time and bulk must be finite and dt must be positive")
@@ -96,49 +145,50 @@ class FacePressure:
                 raise ValueError("pressure updates require nondecreasing time")
             if time == self._time:
                 return self._last
-        ux, ur = (np.asarray(v, dtype=float) for v in flow(self.x, self.r))
+
+        ux, ur, ut, axis_cross = self._sample(flow)
         bridge, inner, outer = self.bridge_points
-        # Storing axial disturbance velocity removes uniform acceleration before
-        # differencing. Radial freestream velocity is identically zero.
-        history = (ux[self.axis_points]-bulk, ur[self.faces[0][0]],
-                   ur[self.faces[1][0]], ux[bridge]-bulk)
+        ambient_r = self.er @ transverse if self.nphi is not None else 0.
+        axis_u = ux[self.axis_points, :1]
+        history = (axis_u-bulk, ur[self.faces[0][0]]-ambient_r,
+                   ur[self.faces[1][0]]-ambient_r, ux[bridge]-bulk)
         if self._history is None:
             acceleration = tuple(np.zeros_like(v) for v in history)
         else:
             acceleration = tuple((v-prev)/(time-self._time)
                                  for v, prev in zip(history, self._history))
 
-        # On the axis u_r=0. The u_x * d_x u_x term integrates exactly.
-        axis_u = ux[self.axis_points]
-        front_axis = .5*(bulk**2-axis_u[-1]**2)-_primitive(acceleration[0], self.axis)[-1]
+        front_axis = (.5*(bulk**2-axis_u[-1]**2)
+                      -_primitive(acceleration[0]+axis_cross, self.axis)[-1])
         radial_change = []
         for (center, upstream, downstream), a_r in zip(self.faces, acceleration[1:3]):
             d_ur_dx = (ur[downstream]-ur[upstream])/(2*self.spacing)
             convective = .5*(ur[center]**2-ur[center][0]**2)
-            radial_change.append(-convective-_primitive(a_r+ux[center]*d_ur_dx, self.radial))
+            other = a_r+ux[center]*d_ur_dx+self._azimuthal_advection(ur[center], ut[center])
+            radial_change.append(-convective-_primitive(other, self.radial))
         front = front_axis+radial_change[0]
-        # Pressure on the back face follows from the outside-rim bridge, which
-        # includes the radial advection of axial velocity and local acceleration.
         d_ux_dr = (ux[outer]-ux[inner])/(2*self.spacing)
         u = ux[bridge]
-        bridge_change = (.5*(u[0]**2-u[-1]**2)
-                         -_primitive(acceleration[3]+ur[bridge]*d_ux_dr, self.bridge)[-1])
+        other = acceleration[3]+ur[bridge]*d_ux_dr
+        if self.nphi is not None:
+            other += ut[bridge]*self._angular_derivative(u)/self.radial[-1]
+        bridge_change = .5*(u[0]**2-u[-1]**2)-_primitive(other, self.bridge)[-1]
         back = front[-1]+bridge_change+radial_change[1]-radial_change[1][-1]
-        self.euler_path_cd = float(2*(front-back)[self.centroids] @ self.areas/(np.pi/4))
+        self.euler_path_cd = float(2*(front-back)[self.centroids].mean(axis=1) @ self.areas/(np.pi/4))
         if wake_head_defect is not None:
-            # Across the feeding sheet p is continuous but the steady total
-            # heads differ by (U_outer²-U_inner²)/2. Carry that inner head to
-            # the rear stagnation region as a separated-wake closure. Retain
-            # the local unsteady acceleration on the path to the rear axis.
+            # Use a single rear-axis pressure. The shed flux supplies the
+            # total-head loss, with acceleration averaged over all rim paths.
             unsteady = (-_primitive(acceleration[0], self.axis)[-1]
                         -_primitive(acceleration[1]-acceleration[2], self.radial)[-1]
                         -_primitive(acceleration[3], self.bridge)[-1])
             rear_axis_speed = ux[self.faces[1][0]][0]
-            base = .5*(bulk**2-rear_axis_speed**2)-wake_head_defect+unsteady
+            base = .5*(bulk**2-rear_axis_speed**2)-wake_head_defect+unsteady.mean()
             back = base + radial_change[1]
         scale = self.density*self.reference_speed**2
         pf, pb = front[self.centroids]*scale, back[self.centroids]*scale
-        cd = float((pf-pb)@self.areas/(.5*scale*np.pi/4))
+        cd = float((pf-pb).mean(axis=1) @ self.areas/(.5*scale*np.pi/4))
+        if self.nphi is None:
+            pf, pb = pf[:, 0], pb[:, 0]
         self._time, self._history = time, history
         self._last = (self.radii, pf, pb, cd)
         return self._last

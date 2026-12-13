@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from disk_wake import area_vectors, velocity
+from rim_induction import select_velocity
 from rim_wake import RimWake, RingKernel
 
 
@@ -17,11 +19,84 @@ class RimTests(unittest.TestCase):
             self.assertEqual(len(particles), step)
             np.testing.assert_allclose(particles[-1], expected, atol=1e-14)
             self.assertLess(wake.gamma[-1], 0)
+            self.assertAlmostEqual(wake.gamma[-1], -wake.dt*wake.shed_head)
             ux, _ = wake.flow(np.zeros_like(wake.collocation), wake.collocation)
             np.testing.assert_allclose(ux, 0, atol=1e-11)
             force = np.dot(wake.pressure_front-wake.pressure_back, wake.pressure.areas)
             self.assertAlmostEqual(force/(.6125*np.pi/4), wake.cd, places=12)
         self.assertGreater(np.linalg.norm(particles[0]-expected), .01)
+
+    def test_unperturbed_axial_flow_preserves_symmetry(self):
+        wake = RimWake(4, 12, perturbation=0, backend="numpy")
+        for _ in range(5):
+            wake.advance()
+        np.testing.assert_allclose(np.exp(1j*(wake.theta-wake.phi)), 1., atol=1e-12)
+        np.testing.assert_allclose(np.ptp(wake.nodes[..., 0], axis=1), 0., atol=1e-12)
+        np.testing.assert_allclose(np.ptp(wake.front_map, axis=1), 0., atol=1e-12)
+
+    def test_wake_itself_advects_particles_in_azimuth_after_startup(self):
+        wake = RimWake(5, 12, perturbation=.002)
+        for _ in range(20):
+            wake.advance()
+        np.testing.assert_array_equal(wake.stream(2.), [1., 0., 0.])
+        old = wake.theta
+        gamma = wake.gamma.copy()
+        wake.advance()
+        self.assertEqual(wake.remesh_count, 0)
+        turn = np.angle(np.exp(1j*(wake.theta[:-1]-old)))
+        self.assertGreater(np.ptp(turn[4]), 1e-4)
+        self.assertGreater(np.ptp(wake.nodes[4, :, 0]), .001)
+        self.assertGreater(np.ptp(wake.front_map, axis=1).max(), 1e-5)
+        np.testing.assert_array_equal(wake.gamma[:-1], gamma)
+        np.testing.assert_allclose(wake.flow3d(wake.disk.targets)[..., 0], 0., atol=1e-11)
+        u, v = wake.flow_plane([.2, .6], [-.4, .4])
+        self.assertGreater(np.max(abs(u[0]-u[1])), 1e-5)
+        self.assertGreater(np.max(abs(v[0]+v[1])), 1e-5)
+
+    def test_tilting_stretching_and_conservative_remeshing(self):
+        wake = RimWake(4, 16, backend="numpy")
+        wake.advance()
+        wake.gamma[:] = -.2
+        np.testing.assert_allclose(wake.moments(wake.nodes)[0, :, 0], 0.)
+        self.assertAlmostEqual(wake._impulse(wake.nodes, wake.moments(wake.nodes)),
+                               -.2*np.pi*.5**2)
+        wake.nodes[0, 2] += [.4, .12, .02]
+        moments = wake.moments(wake.nodes)
+        self.assertGreater(abs(moments[..., 0]).max(), .03)
+        np.testing.assert_allclose(moments.sum(axis=1), 0., atol=1e-14)
+        p, m, c = wake.free_sources(wake.nodes, wake.dt)
+        self.assertGreater(len(p), wake.nphi)
+        self.assertEqual(len(c), len(p))
+        np.testing.assert_allclose(m.sum(axis=0), 0., atol=1e-14)
+        self.assertAlmostEqual(wake._impulse(p, m), wake._impulse(wake.nodes, moments))
+        area = area_vectors(wake.nodes)
+        wake._remesh(wake.dt)
+        self.assertTrue(wake.remeshed[0])
+        self.assertEqual(wake.nodes.shape, (1, 16, 3))
+        np.testing.assert_allclose(area_vectors(wake.nodes), area, atol=1e-11)
+
+    def test_induction_matches_vector_biot_savart(self):
+        rng = np.random.default_rng(7)
+        p, m, q = rng.normal(size=(3, 37, 3))
+        core = np.linspace(.01, .18, len(p))
+        d = q[:, None]-p
+        expected = np.sum(np.cross(m, d)/(np.sum(d*d, axis=-1)+core**2)[..., None]**1.5,
+                          axis=1)/(4*np.pi)
+        for induce in (velocity, select_velocity("auto")[1]):
+            np.testing.assert_allclose(induce(q, p, m, core), expected, atol=2e-13)
+
+    def test_wall_correction_is_local_to_intersecting_lines_and_preserves_area(self):
+        wake = RimWake(4, 8, backend="numpy")
+        nodes = np.stack((wake.rim*.8, wake.rim*1.4))
+        nodes[:, :, 0] = .01
+        nodes[:, 0, 0] = -.01
+        before = nodes.copy()
+        wake._enforce_wall(nodes)
+        self.assertEqual(wake.wall_shifts, 1)
+        self.assertAlmostEqual(wake.max_wall_shift, .01)
+        self.assertAlmostEqual(nodes[0, :, 0].min(), 0.)
+        np.testing.assert_array_equal(nodes[1], before[1])
+        np.testing.assert_allclose(area_vectors(nodes), area_vectors(before), atol=1e-14)
 
     def test_kernel_matches_individual_3d_vortons(self):
         count = 24

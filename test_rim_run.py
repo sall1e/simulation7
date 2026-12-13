@@ -24,9 +24,18 @@ class RimRunTests(unittest.TestCase):
                     np.isfinite(data["rim_points"][..., 0]).sum(axis=(1, 2)),
                     np.rint(data["t"] / .1).astype(int) * 16)
                 self.assertEqual(data["pressure_front_pa"].shape[0], 4)
+                self.assertEqual(data["pressure_front_map_pa"].shape, (4, 12, 16))
+                self.assertEqual(data["rim_birth"].shape, data["rim_gamma"].shape)
+                np.testing.assert_allclose(data["rim_birth"][-1], [.1, .2, .3])
+                np.testing.assert_allclose(data["rim_gamma"][-1], -.1*data["shed_head"][1:])
+                areas = np.pi*np.diff(np.linspace(0, .5, 13)**2)/16
+                jump = data["pressure_front_map_pa"]-data["pressure_back_map_pa"]
+                np.testing.assert_allclose(jump.sum(axis=2) @ areas, data["force_n"], atol=1e-13)
+                np.testing.assert_allclose(data["force_n"]/(.6125*np.pi/4), data["cd"], atol=1e-13)
                 self.assertTrue(np.isfinite(data["mean_u"]).all())
                 self.assertAlmostEqual(float(data["cd_mean"]), summary["mean_CD_p"])
             self.assertAlmostEqual(summary["mean_CD_p"] * .6125,
                                    summary["load_si"]["mean_pressure_jump_pa"])
-            for filename in ("drag.csv", "pressure.csv", "pressure.png", "mean_wake.png"):
+            self.assertEqual(summary["released_particles"], 48)
+            for filename in ("drag.csv", "pressure.csv", "pressure_map.csv", "pressure.png", "mean_wake.png"):
                 self.assertGreater((out / filename).stat().st_size, 0)

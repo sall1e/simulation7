@@ -9,6 +9,7 @@ from mpl_toolkits.mplot3d import Axes3D
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 import numpy as np
 
+from rim_wake import DEFAULT_PERTURBATION, RimWake
 from wake_metrics import dimensional_load, width
 
 
@@ -186,15 +187,16 @@ def _release_legend(fig):
                frameon=False, ncol=2, fontsize=10, handlelength=1.0)
 
 
-def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32):
+def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32, *,
+              perturbation=DEFAULT_PERTURBATION, backend="auto"):
     """Advance each physical rim-release step and display the native vortex positions."""
-    from rim_wake import RimWake
     dt = .1 if delta_tau is None else delta_tau
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("--delta-tau must be finite and positive")
     if not np.isfinite(duration) or not 0 <= average_from < duration:
         raise ValueError("require finite 0 <= average-from < duration")
-    wake = RimWake(resolution=resolution, nphi=nphi, dt=dt)
+    wake = RimWake(resolution=resolution, nphi=nphi, dt=dt,
+                   perturbation=perturbation, backend=backend)
     steps = round(duration/wake.dt)
     if steps*wake.dt <= average_from:
         raise ValueError("averaging requires at least one step after the start time")
@@ -202,7 +204,8 @@ def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32):
     y = np.arange(-18, 19)/12
     fig = plt.figure(figsize=(14, 8))
     fig.canvas.manager.set_window_title("Live circular disk simulation")
-    fig.text(.045, .94, "Live circular disk wake", fontsize=19, fontweight="bold", color=INK)
+    fig.text(.045, .94, f"3D circular disk wake  ·  {wake.backend.upper()}",
+             fontsize=19, fontweight="bold", color=INK)
     clock = fig.text(.96, .94, "", ha="right", fontsize=12)
     current = fig.text(.045, .872, "", fontsize=12)
     running = fig.text(.045, .822, f"Mean begins at {average_from:g} s", fontsize=12)

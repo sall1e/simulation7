@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 
+from rim_wake import DEFAULT_PERTURBATION, RimWake
 from wake_metrics import dimensional_load, measurements
 
 
@@ -54,8 +55,48 @@ def pressure_figure(radius, front, back, start, end, output):
         plt.close(fig)
 
 
-def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
-    from rim_wake import RimWake
+def azimuth_figure(data, output):
+    """Follow the same material point until its first remesh or export."""
+    import matplotlib.pyplot as plt
+
+    times = data["t"]
+    middle = (data["t_start"]+data["t_end"])/2
+    start = max(1, np.searchsorted(times, middle))
+    birth = data["rim_birth"]
+    released = np.nanmax(birth[start])
+    frame, row = np.where((birth == released) & ~data["rim_remeshed"])
+    if len(frame) < 2:
+        return
+    lines = data["rim_points"][frame, row].astype(float)
+    j = lines.shape[1]//4
+    track = lines[:, j]
+    angle = np.degrees(np.unwrap(np.arctan2(track[:, 2], track[:, 1])))
+    fig, (cross, history) = plt.subplots(1, 2, figsize=(10, 4.5),
+                                         gridspec_kw={"width_ratios": (1, 1.4)}, layout="constrained")
+    fig.suptitle(f"Вортон j = {j}   ·   випуск на {released:g} с   ·   "
+                 f"кут від {angle[0]:.1f}° до {angle[-1]:.1f}°", fontsize=15, weight="bold")
+    for k, color in ((0, "#778993"), (-1, "#116965")):
+        y, z = np.vstack((lines[k], lines[k, 0]))[:, 1:].T
+        cross.plot(y, z, "o-", ms=3, lw=1, color=color, label=f"{times[frame[k]]:g} с")
+        cross.plot([0, y[j]], [0, z[j]], "--", color=color, lw=1.2)
+        cross.scatter(y[j], z[j], color="#b54a21", s=50, zorder=3)
+    cross.set(title="Проєкція нитки на площину диска", xlabel="y/D", ylabel="z/D", aspect="equal")
+    cross.legend(frameon=False, ncol=2, loc="upper center", bbox_to_anchor=(.5, -.15))
+    history.plot(times[frame], angle, "o-", color="#b54a21", lw=1.6, ms=3)
+    if np.ptp(angle) < 1:
+        history.set_ylim(angle[0]-1, angle[0]+1)
+    history.set(title="Кут тієї самої частинки", xlabel="Час, с", ylabel="θ, градуси")
+    for ax in (cross, history):
+        ax.grid(color="#d5dbdc", lw=.6)
+        ax.spines[["right", "top"]].set_visible(False)
+    try:
+        fig.savefig(output, dpi=150)
+    finally:
+        plt.close(fig)
+
+
+def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
+            perturbation=DEFAULT_PERTURBATION, backend="auto"):
 
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("dt must be finite and positive")
@@ -66,7 +107,9 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
         raise ValueError("duration must be a positive integer multiple of dt")
     if stride < 1:
         raise ValueError("frame-stride must be positive")
-    wake = RimWake(resolution=resolution, nphi=nphi, dt=dt)
+    wake = RimWake(resolution=resolution, nphi=nphi, dt=dt,
+                   perturbation=perturbation, backend=backend)
+    print(f"3D rim wake  |  {wake.backend}  |  startup Uy/U = {perturbation:g}", flush=True)
     output = Path(output)
     radii = np.asarray(wake.radii)
     x = np.arange(-12, 73) / 16
@@ -82,17 +125,30 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
         index = int(np.searchsorted(times, boundary))
         frames.update((max(0, index - 1), index))
 
-    ux, uy, points, strengths, frame_times = [], [], [], [], []
+    ux, uy, points, strengths, births, remeshed, frame_times = [], [], [], [], [], [], []
     cd, front, back, impulses, path_cd = [], [], [], [], []
+    forces, head, front_maps, back_maps = [], [], [], []
+    max_residual = 0.
+    # Independent equal-area probes between collocation rays and radii.
+    check_r = .5*np.sqrt((np.arange(2*resolution)+.5)/(2*resolution))
+    probes = check_r[:, None, None]*wake.disk.radial(wake.phi+np.pi/nphi)
+    normal_mse = []
     for step, time in enumerate(times):
         if step:
             wake.advance()
         cd.append(float(wake.cd))
+        forces.append(wake.force_n)
+        head.append(wake.shed_head)
         impulses.append(wake.impulse())
         path_cd.append(wake.pressure.euler_path_cd)
-        front.append(pressure_profile(wake.pressure_front, len(radii)))
-        back.append(pressure_profile(wake.pressure_back, len(radii)))
+        front_maps.append(wake.front_map)
+        back_maps.append(wake.back_map)
+        front.append(pressure_profile(wake.front_map, len(radii)))
+        back.append(pressure_profile(wake.back_map, len(radii)))
         if step in frames:
+            residual = wake.flow3d(wake.disk.targets)[..., 0]
+            max_residual = max(max_residual, float(np.max(abs(residual))))
+            normal_mse.append(float(np.mean(wake.flow3d(probes)[..., 0]**2)))
             section_x, section_y = wake.flow_plane(x, y)
             if not np.isfinite(section_x).all() or not np.isfinite(section_y).all():
                 raise FloatingPointError(f"nonfinite velocity at tU/D = {time:g}")
@@ -100,6 +156,8 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
             uy.append(np.array(section_y, dtype=np.float32))
             points.append(np.array(wake.particles(), dtype=np.float32))
             strengths.append(np.array(wake.gamma, dtype=float))
+            births.append(wake.birth.copy())
+            remeshed.append(wake.remeshed.copy())
             frame_times.append(time)
         if step % max(1, steps // 8) == 0 or step == steps:
             print(f"tU/D = {time:6.2f}   rings = {len(wake.gamma)}", flush=True)
@@ -116,14 +174,24 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
     max_rings = max(map(len, points))
     packed = np.full((len(points), max_rings, nphi, 3), np.nan, np.float32)
     gamma = np.full((len(points), max_rings), np.nan)
+    birth = np.full_like(gamma, np.nan)
+    regridded = np.zeros_like(gamma, dtype=bool)
     for index, (ring, circulation) in enumerate(zip(points, strengths)):
         packed[index, :len(ring)] = ring
         gamma[index, :len(ring)] = circulation
+        birth[index, :len(ring)] = births[index]
+        regridded[index, :len(ring)] = remeshed[index]
 
     mean_force = mean_cd * np.pi / 8
     load = dimensional_load(mean_force, 1.17)
-    summary = dict(config=dict(model="rim shedding", resolution=resolution, nphi=nphi, dt=dt),
+    summary = dict(config=dict(model="3D rim shedding", resolution=resolution, nphi=nphi, dt=dt,
+                               perturbation=perturbation, backend=wake.backend),
                    duration=duration, average_from=average_from, frame_stride=stride,
+                   released_particles=steps*nphi, remesh_events=wake.remesh_count,
+                   loop_wall_corrections=wake.wall_shifts, max_wall_translation_D=wake.max_wall_shift,
+                   max_collocation_residual=max_residual,
+                   off_collocation_rms_u_normal=float(np.sqrt(
+                       window_mean(frame_times, normal_mse, average_from, duration))),
                    mean_force_over_rho_U2_D2=mean_force,
                    mean_CD_p=mean_cd, mean_CD=mean_cd, benchmark_CD=1.17,
                    impulse_CD=float(-(impulses[-1]-np.interp(average_from,times,impulses))
@@ -137,29 +205,41 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output):
         summary["subwindows"].append(dict(start=left, end=right,
             mean_CD_p=float(window_mean(times, cd, left, right)), **measurements(x, y, field)))
     data = dict(x=x, y=y, u=ux, v=uy, mean_u=mean_u, mean_v=mean_v, t=frame_times,
-                rim_points=packed, rim_gamma=gamma, t_start=average_from, t_end=duration,
+                rim_points=packed, rim_gamma=gamma, rim_birth=birth, t_start=average_from, t_end=duration,
+                rim_remeshed=regridded,
                 station_y=y, station_x=station_x, station_mean_u=mean_u[:, station_indices],
                 force_t=times, cd=cd, force=cd * np.pi / 8, cd_mean=mean_cd,
+                force_n=np.asarray(forces), shed_head=np.asarray(head),
                 impulse=np.asarray(impulses), euler_path_cd=np.asarray(path_cd),
+                pressure_phi_rad=wake.phi, pressure_front_map_pa=np.asarray(front_maps),
+                pressure_back_map_pa=np.asarray(back_maps),
                 pressure_radii_D=radii, pressure_front_pa=front, pressure_back_pa=back,
                 mean_pressure_front_pa=mean_front, mean_pressure_back_pa=mean_back)
     output.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(output / "wake.npz", **data)
     (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n",
                                          encoding="utf-8")
-    np.savetxt(output / "drag.csv", np.column_stack((times, data["force"], cd)),
-               delimiter=",", header="t_U_over_D,Fx_over_rho_U2_D2,CD_p", comments="")
+    np.savetxt(output / "drag.csv", np.column_stack((times, data["force"], cd, forces)),
+               delimiter=",", header="t_U_over_D,Fx_over_rho_U2_D2,CD_p,Fx_N", comments="")
     np.savetxt(output / "pressure.csv",
                np.column_stack((radii, mean_front, mean_back, mean_front - mean_back)),
                delimiter=",", header="r_over_D,mean_front_Pa,mean_back_Pa,mean_jump_Pa", comments="")
+    rr, phi = np.meshgrid(radii, wake.phi, indexing="ij")
+    pf = window_mean(times, front_maps, average_from, duration)
+    pb = window_mean(times, back_maps, average_from, duration)
+    np.savetxt(output / "pressure_map.csv", np.column_stack(
+        [v.ravel() for v in (rr, phi, pf, pb, pf-pb)]), delimiter=",",
+        header="r_over_D,phi_rad,mean_front_Pa,mean_back_Pa,mean_jump_Pa", comments="")
     import matplotlib
     matplotlib.use("Agg")
     from wake_plot import mean_figure
     mean_figure(data, output / "mean_wake.png")
     pressure_figure(radii, mean_front, mean_back, average_from, duration, output / "pressure.png")
+    azimuth_figure(data, output / "azimuth.png")
     print(f"Mean pressure drag coefficient = {mean_cd:.5f} "
           f"({summary['signed_difference_percent']:+.1f}% vs 1.17)")
     print(f"Disk-average pressure difference = {load['mean_pressure_jump_pa']:.5f} Pa")
+    print(f"Mean force = {load['mean_drag_n']:.5f} N")
     print(f"Centreline closure x/D = {summary['recirculation_length_D']}")
     print(f"Results written to {output.resolve()}")
     return summary
