@@ -50,7 +50,7 @@ figcaption{margin-top:12px}
 .legend i{display:inline-block;height:10px;width:10px;background:var(--sea);border-radius:50%;margin-right:6px}
 .legend i.amber{background:#c34b12;border-radius:1px;transform:rotate(45deg)}
 .legend i.old{width:17px;height:2px;border-radius:0;background:#7a93a3;vertical-align:middle}
-canvas{display:block;width:100%}
+canvas, #wake, #disk{display:block;width:100%}
 #wake{height:clamp(192px,30vw,338px)}
 .slider{display:flex;align-items:center;gap:13px;margin:9px 0}
 .slider input{flex:1;min-width:0}
@@ -118,9 +118,9 @@ dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#071
 <figure>
 <div class="flex between"><b>Диск під кутом 15°</b><span class="label">Перші 5 секунд</span></div>
 <div class="legend"><span><i></i>Новий випуск</span><span><i class="amber"></i>Нитка № 20</span><span><i class="old"></i>Інші нитки</span></div>
-<canvas id="wake" role="img" aria-label="Диск і замкнені вихрові нитки в потоці повітря"></canvas>
+<svg id="wake" role="img" aria-label="Диск і замкнені вихрові нитки в потоці повітря"></svg>
 <div class="flex between nums"><output id="stepInfo"></output><output id="drag"></output></div>
-<div class="slider"><button id="prev" aria-label="Попередній крок">−</button><input type="range" min="0" max="50" value="42" id="step" aria-label="Крок симуляції"><button id="next" aria-label="Наступний крок">+</button><button class="primary" id="birth">До випуску № 20</button></div>
+<div class="slider"><button id="play" aria-label="Відтворити анімацію">▶ Пуск</button><button id="prev" aria-label="Попередній крок">−</button><input type="range" min="0" max="50" value="42" id="step" aria-label="Крок симуляції"><button id="next" aria-label="Наступний крок">+</button><button class="primary" id="birth">До випуску № 20</button></div>
 <div id="status" aria-live="polite"></div>
 <figcaption>Координати з розрахунку <code>RimWake(tilt_deg=15)</code>. Кожна лінія з’єднує 32 вузли однієї нитки в один момент часу. Вона показує форму вихору. Траєкторію окремого вузла можна побачити, порівнюючи послідовні кроки. D — діаметр диска.</figcaption>
 </figure>
@@ -156,7 +156,7 @@ dialog[open]{display:flex;flex-direction:column}dialog::backdrop{background:#071
 <figure>
 <div class="flex between"><b>Панелі диска</b><span class="label">Вигляд уздовж x′</span></div>
 <div class="grid">
-<canvas id="disk" role="img" aria-label="Кільцеві сектори з контрольними точками та виділеною панеллю"></canvas>
+<svg id="disk" role="img" aria-label="Кільцеві сектори з контрольними точками та виділеною панеллю"></svg>
 <div><label for="rad">Кільце i = <output id="ri"></output></label><input id="rad" type="range" min="0" max="11" value="11">
 <label for="ang">Сектор j = <output id="aj"></output></label><input id="ang" type="range" min="0" max="31" value="8">
 <div id="sector" class="nums" aria-live="polite"></div></div>
@@ -358,7 +358,7 @@ print(w.nodes.shape, w.particles()[19, 8])</code></pre>
 </ul>
 <details><summary>Перевірки, які вже є у проєкті</summary>
 <pre>python -m unittest -q</pre>
-<p><a href="../test_rim_wake.py">test_rim_wake.py</a> перевіряє геометрію, симетрію, рух та збереження векторної площі. <a href="../test_rim_pressure.py">test_rim_pressure.py</a> порівнює відновлення тиску з аналітичними прикладами. <a href="../test_tandem.py">test_tandem.py</a> перевіряє взаємний вплив дисків. Тести контролюють реалізацію, а для оцінки фізичної точності потрібне порівняння з незалежними вимірюваннями.</p></details>
+<p><a href="../tests/test_rim_wake.py">test_rim_wake.py</a> перевіряє геометрію, симетрію, рух та збереження векторної площі. <a href="../tests/test_rim_pressure.py">test_rim_pressure.py</a> порівнює відновлення тиску з аналітичними прикладами. <a href="../tests/test_tandem.py">test_tandem.py</a> перевіряє взаємний вплив дисків. Тести контролюють реалізацію, а для оцінки фізичної точності потрібне порівняння з незалежними вимірюваннями.</p></details>
 <h3>Джерела та версія</h3>
 <p class="caption">Фрагменти й номери рядків відповідають ревізії <code>daa2069</code>. Вбудовані схеми, розрахункові дані та перегляд коду доступні офлайн. Посилання на результати й тести використовують сусідні папки проєкту.</p>
 <ul class="caption">
@@ -405,43 +405,48 @@ document.querySelectorAll('[data-code]').forEach(b=>b.onclick=()=>showCode(b.dat
 $('#file').onchange=e=>showCode(e.target.value+':1-1')
 $('#close').onclick=()=>$('#viewer').close()
 $('#viewer').onclick=e=>{if(e.target===$('#viewer'))$('#viewer').close()}
-function setup(canvas){
- const w=canvas.clientWidth,h=canvas.clientHeight,r=Math.min(3,devicePixelRatio||1)
- canvas.width=w*r;canvas.height=h*r
- const c=canvas.getContext('2d')
- c.scale(r,r);c.lineJoin='round';c.lineCap='round'
- return [c,w,h]
+const svgNS = 'http://www.w3.org/2000/svg'
+function setup(svg){
+ const w=svg.clientWidth,h=svg.clientHeight
+ svg.setAttribute('viewBox', '0 0 '+w+' '+h)
+ svg.replaceChildren()
+ function add(tag,attrs,text){
+  const node=document.createElementNS(svgNS,tag)
+  for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value)
+  if(text!==undefined)node.textContent=text
+  svg.appendChild(node)
+  return node
+ }
+ return [add,w,h]
 }
 function draw(){
- const [c,w,h]=setup($('#wake')), n=Number($('#step').value),p=frames[n].p
+ const [add,w,h]=setup($('#wake')), n=Number($('#step').value),p=frames[n].p
+ if(!w||!h)return
  const s=Math.min((w-12)/4.06,(h-55)/1.51), left=(w-s*4.06)/2+.42*s, cy=h/2+.126*s
  function pos(x,y,z){return [left+s*(x+.54*y),cy+s*(.088*x-.24*y-z)]}
  function rim(r,a){return pos(.258819*r*Math.sin(a),r*Math.cos(a),.965926*r*Math.sin(a))}
  function circle(r){return Array.from({length:96},(_,j)=>rim(r,Math.PI*j/48))}
  function ring(i){return Array.from({length:32},(_,j)=>{const k=96*i+3*j;return pos(p[k]/10000,p[k+1]/10000,p[k+2]/10000)})}
- function line(pts,col,width=1,closed=false,fill=''){
- c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y))
- if(closed)c.closePath()
- if(fill){c.fillStyle=fill;c.fill()}
- c.lineWidth=width;c.strokeStyle=col;c.stroke()
+ function line(pts,col,width=1,closed=false,fill='none',dash=''){
+  add('path',{d:pts.map(([x,y],i)=>(i?'L':'M')+x+','+y).join('')+(closed?'Z':''),stroke:col,'stroke-width':width,fill,'stroke-dasharray':dash,'stroke-linejoin':'round'})
  }
- c.font='13px Segoe UI, sans-serif';c.fillStyle='#385766'
- c.fillText('Потік',left-20,17)
- line([[left+24,12],[left+73,12],[left+66,7]],'#385766',1.5);line([[left+73,12],[left+66,17]],'#385766',1.5)
- c.setLineDash([4,5]);line([pos(0,0,0),pos(3.57,0,0)],'#b1c4c8');c.setLineDash([])
- c.textAlign='center'
- for(let j=0;j<=3;j++){let x=left+s*j;line([[x,h-24],[x,h-19]],'#739095');c.fillText(j+' D',x,h-3)}
+ function label(text,x,y,anchor='middle'){add('text',{x,y,'text-anchor':anchor,fill:'#385766','font-size':13,'font-family':'Segoe UI, sans-serif'},text)}
+ label('Потік',left-20,17,'start')
+ line([[left+24,12],[left+73,12],[left+66,7]],'#385766',1.5)
+ line([[left+73,12],[left+66,17]],'#385766',1.5)
+ line([pos(0,0,0),pos(3.57,0,0)],'#b1c4c8',1,false,'none','4 5')
+ for(let j=0;j<=3;j++){let x=left+s*j;line([[x,h-24],[x,h-19]],'#739095');label(j+' D',x,h-3)}
  for(let i=0;i<n-1;i++)if(i!==19)line(ring(i),'rgba(53,94,114,.46)',w<460?.86:1.1,true)
  line(circle(.5),'#446771',1,true,'#eef5f4')
  for(let i=1;i<12;i++)line(circle(i/24),'#bad0ce',.75,true)
  for(let j=0;j<32;j++)line([[left,cy],rim(.5,Math.PI*(j+.5)/16)],'#b1c9cb',.7)
  function highlight(i,col,square){
- const loop=ring(i),r=w<460?1.6:2.7
- line(loop,'white',4,true);line(loop,col,1.8,true)
- c.fillStyle=col
- for(const [x,y] of loop){c.save();c.translate(x,y);c.beginPath()
- if(square){c.rotate(Math.PI/4);c.rect(-r,-r,2*r,2*r)}else c.arc(0,0,r,0,2*Math.PI)
- c.fill();c.restore()}
+  const loop=ring(i),r=w<460?1.6:2.7
+  line(loop,'white',4,true);line(loop,col,1.8,true)
+  for(const [x,y] of loop){
+   if(square)add('rect',{x:x-r,y:y-r,width:2*r,height:2*r,fill:col,transform:'rotate(45 '+x+' '+y+')'})
+   else add('circle',{cx:x,cy:y,r,fill:col})
+  }
  }
  if(n)highlight(n-1,'#006b67',false)
  if(n>=20)highlight(19,'#c34b12',true)
@@ -450,38 +455,54 @@ function draw(){
  $('#status').textContent=n===0?'Слід порожній. Потік починає розганятися.':n<20?'До випуску вибраної нитки залишилося '+fmt((20-n)/10,1)+' с.':n===20?'Нитка № 20 щойно з’явилася на кромці. Вона зараз найновіша.':n<34?'Вік нитки № 20 становить '+fmt((n-20)/10,1)+' с. Ще можна стежити за тим самим вузлом.':'На кроці 34 вузли нитки № 20 перерозподілено. Колір позначає всю нитку.'
  $('#prev').disabled=n===0;$('#next').disabled=n===50
 }
-$('#prev').onclick=()=>{$('#step').stepDown();draw()}
-$('#next').onclick=()=>{$('#step').stepUp();draw()}
-$('#step').oninput=draw
-$('#birth').onclick=()=>{$('#step').value=20;draw()}
+let timer=null
+function pause(){
+ clearInterval(timer);timer=null
+ $('#play').textContent='▶ Пуск'
+ $('#play').setAttribute('aria-label','Відтворити анімацію')
+}
+$('#play').onclick=()=>{
+ if(timer){pause();return}
+ if(Number($('#step').value)===50)$('#step').value=0
+ draw()
+ $('#play').textContent='❚❚ Пауза'
+ $('#play').setAttribute('aria-label','Призупинити анімацію')
+ timer=setInterval(()=>{
+  $('#step').stepUp();draw()
+  if(Number($('#step').value)===50)pause()
+ },150)
+}
+$('#prev').onclick=()=>{pause();$('#step').stepDown();draw()}
+$('#next').onclick=()=>{pause();$('#step').stepUp();draw()}
+$('#step').oninput=()=>{pause();draw()}
+$('#birth').onclick=()=>{pause();$('#step').value=20;draw()}
 function disk(){
- const [c,w,h]=setup($('#disk')),i=Number($('#rad').value),j=Number($('#ang').value)
- const R=w*.424,delta=2*Math.PI/32,r=R/12,phi=delta*j
- c.translate(w/2,h/2);c.fillStyle='#e8f4f2';c.strokeStyle='#94b6b6';c.lineWidth=.8
- c.beginPath();c.arc(0,0,R,0,Math.PI*2);c.fill()
- for(let k=1;k<=12;k++){c.beginPath();c.arc(0,0,k*r,0,Math.PI*2);c.stroke()}
+ const [add,w,h]=setup($('#disk')),i=Number($('#rad').value),j=Number($('#ang').value)
+ if(!w||!h)return
+ const R=w*.424,delta=2*Math.PI/32,r=R/12,phi=delta*j,cx=w/2,cy=h/2
+ add('circle',{cx,cy,r:R,fill:'#e8f4f2'})
+ for(let k=1;k<=12;k++)add('circle',{cx,cy,r:k*r,fill:'none',stroke:'#94b6b6','stroke-width':.8})
  for(let k=0;k<32;k++){
- const a=(k+.5)*delta
- c.beginPath();c.moveTo(0,0);c.lineTo(R*Math.cos(a),-R*Math.sin(a));c.stroke()
+  const a=(k+.5)*delta
+  add('line',{x1:cx,y1:cy,x2:cx+R*Math.cos(a),y2:cy-R*Math.sin(a),stroke:'#94b6b6','stroke-width':.8})
  }
- c.fillStyle='#ffd3a9';c.strokeStyle='#aa4012';c.lineWidth=1.8
- c.beginPath();c.arc(0,0,(i+1)*r,-phi-delta/2,-phi+delta/2)
- c.arc(0,0,i*r,-phi+delta/2,-phi-delta/2,true);c.closePath();c.fill();c.stroke()
+ const points=[]
+ for(let k=0;k<=20;k++){const a=phi-delta/2+k*delta/20;points.push([cx+(i+1)*r*Math.cos(a),cy-(i+1)*r*Math.sin(a)])}
+ for(let k=20;k>=0;k--){const a=phi-delta/2+k*delta/20;points.push([cx+i*r*Math.cos(a),cy-i*r*Math.sin(a)])}
+ add('path',{d:points.map(([x,y],k)=>(k?'L':'M')+x+','+y).join('')+'Z',fill:'#ffd3a9',stroke:'#aa4012','stroke-width':1.8})
  for(let a=0;a<12;a++)for(let b=0;b<32;b++){
- const hi=a===i&&b===j
- c.beginPath();c.arc((a+.5)*r*Math.cos(b*delta),-(a+.5)*r*Math.sin(b*delta),hi?2.7:Math.min(1.55,(a+.55)*r*.068),0,2*Math.PI)
- c.fillStyle=hi?'#ad3b11':'#006b67';c.fill()
+  const hi=a===i&&b===j
+  add('circle',{cx:cx+(a+.5)*r*Math.cos(b*delta),cy:cy-(a+.5)*r*Math.sin(b*delta),r:hi?2.7:Math.min(1.55,(a+.55)*r*.068),fill:hi?'#ad3b11':'#006b67'})
  }
- c.font='13px Segoe UI, sans-serif';c.textAlign='center';c.fillStyle='#153844'
- c.fillText('z′',0,-R-6);c.fillText('y′',R+11,4);c.fillText('−z′',0,R+16);c.fillText('−y′',-R-12,4)
+ for(const [text,x,y] of [['z′',cx,cy-R-6],['y′',cx+R+11,cy+4],['−z′',cx,cy+R+16],['−y′',cx-R-12,cy+4]])add('text',{x,y,'text-anchor':'middle',fill:'#153844','font-size':13,'font-family':'Segoe UI, sans-serif'},text)
  $('#ri').textContent=i;$('#aj').textContent=j
  const front=pressures[0][i][j],back=pressures[1][i][j],area=Math.PI*(2*i+1)/(24*24*32)
  $('#sector').innerHTML='Кут φ = '+fmt(j*11.25,2)+'°<br>Площа '+fmt(area,6)+' м²<br>Передній тиск '+fmt(front,5)+' Па<br>Задній тиск '+fmt(back,5)+' Па<br>Перепад '+fmt(front-back,5)+' Па<br><strong>ΔFₓ = '+fmt((front-back)*area*Math.cos(Math.PI/12),6)+' Н</strong>'
 }
 $('#rad').oninput=disk;$('#ang').oninput=disk
 draw();disk()
-const obs=new ResizeObserver(()=>{draw();disk();track()})
-obs.observe($('main'))
+if(window.ResizeObserver){const obs=new ResizeObserver(()=>{draw();disk();track()});obs.observe($('main'))}
+else window.addEventListener('resize',()=>{draw();disk();track()})
 window.addEventListener('beforeprint',()=>{draw();disk()})
 </script>
 </body></html>

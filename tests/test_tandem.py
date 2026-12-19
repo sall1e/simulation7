@@ -105,7 +105,7 @@ class TandemTests(unittest.TestCase):
         self.assertGreater(wake.gamma[-1], 0.)
 
     def test_default_pair_command_saves_separate_and_total_loads(self):
-        command = [sys.executable, str(Path(__file__).with_name("simulate_pair.py"))]
+        command = [sys.executable, str(Path(__file__).resolve().parents[1] / "simulate_pair.py")]
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             subprocess.run(command + ["run", "--backend", "numpy", "--resolution", "4",
