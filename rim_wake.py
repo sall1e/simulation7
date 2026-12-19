@@ -245,7 +245,10 @@ class RimWake:
         return u[..., 0], u[..., 1]
 
     def section_x(self, samples_per_diameter):
-        """Display both centers and the same 4.5D wake after the last one."""
+        """Display both centers and the same 4.5D wake after the last one.
+
+        This function creates an array of X coordinates where the program 
+            will calculate the airflow velocity for visualization."""
         end = (self.distance or 0.)+4.5
         intervals = min(1024, int(np.ceil((end+.75)*samples_per_diameter)))
         return np.linspace(-.75, end, intervals+1)
@@ -334,7 +337,9 @@ class RimWake:
         self._enforce_wall(self.nodes, mid)
         self.step += 1
         t = self.step*dt
+        # get coordinated, based if disk is tilted
         x = self.nodes @ self.rotation[0] if self.tilt_deg else self.nodes[..., 0]
+        # check if vorton is leaving simulation
         leaving = x.min(axis=1) >= self.outlet
         if leaving.any():
             self.exported_impulse += self._impulse(
