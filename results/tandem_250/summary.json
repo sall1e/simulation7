@@ -1,0 +1,152 @@
+{
+  "config": {
+    "model": "3D tandem rim shedding",
+    "resolution": 12,
+    "nphi": 32,
+    "dt": 0.1,
+    "perturbation": 1e-06,
+    "backend": "cuda",
+    "tilt_deg": 0.0,
+    "distance_D": 1.0
+  },
+  "section_plane": "z=0",
+  "duration": 250.0,
+  "average_from": 125.0,
+  "frame_stride": 4,
+  "released_particles": 160000,
+  "remesh_events": 96860,
+  "loop_wall_corrections": 6065,
+  "max_wall_translation_D": 0.9923334573508364,
+  "max_collocation_residual": 1.514011138681326e-11,
+  "off_collocation_rms_u_normal": 0.038515682006019146,
+  "mean_force_over_rho_U2_D2": 0.4900445701813317,
+  "mean_CD_p": 1.2478882508752345,
+  "mean_CD": 1.2478882508752345,
+  "impulse_CD": 0.5829281947471517,
+  "euler_path_CD": -0.07397256786960096,
+  "load_si": {
+    "diameter_m": 1.0,
+    "freestream_m_s": 1.0,
+    "density_kg_m3": 1.225,
+    "projected_area_m2": 1.5707963267948966,
+    "dynamic_pressure_pa": 0.6125,
+    "mean_drag_n": 0.6003045984721314,
+    "mean_pressure_jump_pa": 0.3821657768305406
+  },
+  "first_reversed_axis_sample_D": 0.0625,
+  "recirculation_length_D": 3.185512701379107,
+  "stations": {
+    "1": {
+      "centerline_u": -0.07634313847124577,
+      "reverse_full_width_D": 0.7989545547947948,
+      "half_deficit_full_width_D": 1.4015264561445884
+    },
+    "2": {
+      "centerline_u": -0.07713354907631872,
+      "reverse_full_width_D": 0.6681817024575414,
+      "half_deficit_full_width_D": 1.3091798133608932
+    },
+    "3": {
+      "centerline_u": -0.02095082757174966,
+      "reverse_full_width_D": 0.27077532318947345,
+      "half_deficit_full_width_D": 1.1206259265862415
+    },
+    "4": {
+      "centerline_u": 0.15487184941247117,
+      "reverse_full_width_D": null,
+      "half_deficit_full_width_D": 0.9099834105058955
+    }
+  },
+  "station_origin_x_D": 1.0,
+  "CD_reference_area_D2": 0.7853981633974483,
+  "disks": [
+    {
+      "disk": 1,
+      "x_D": 0.0,
+      "mean_CD_p": 1.1687800502137629,
+      "load_si": {
+        "diameter_m": 1.0,
+        "freestream_m_s": 1.0,
+        "density_kg_m3": 1.225,
+        "projected_area_m2": 0.7853981633974483,
+        "dynamic_pressure_pa": 0.6125,
+        "mean_drag_n": 0.5622490942227484,
+        "mean_pressure_jump_pa": 0.7158777807559298
+      }
+    },
+    {
+      "disk": 2,
+      "x_D": 1.0,
+      "mean_CD_p": 0.07910820066147191,
+      "load_si": {
+        "diameter_m": 1.0,
+        "freestream_m_s": 1.0,
+        "density_kg_m3": 1.225,
+        "projected_area_m2": 0.7853981633974483,
+        "dynamic_pressure_pa": 0.6125,
+        "mean_drag_n": 0.03805550424938307,
+        "mean_pressure_jump_pa": 0.04845377290515155
+      }
+    }
+  ],
+  "subwindows": [
+    {
+      "start": 125.0,
+      "end": 187.5,
+      "mean_CD_p": 1.2531860023221082,
+      "first_reversed_axis_sample_D": 0.0625,
+      "recirculation_length_D": 3.078008389590796,
+      "stations": {
+        "1": {
+          "centerline_u": -0.07452526475787162,
+          "reverse_full_width_D": 0.7881640411491417,
+          "half_deficit_full_width_D": 1.3929223955169339
+        },
+        "2": {
+          "centerline_u": -0.07367522092461584,
+          "reverse_full_width_D": 0.6471400973516104,
+          "half_deficit_full_width_D": 1.29292516105916
+        },
+        "3": {
+          "centerline_u": -0.009576101380586566,
+          "reverse_full_width_D": 0.17071960053760687,
+          "half_deficit_full_width_D": 1.0954175797314352
+        },
+        "4": {
+          "centerline_u": 0.19299017361402537,
+          "reverse_full_width_D": null,
+          "half_deficit_full_width_D": 0.8868474955230354
+        }
+      }
+    },
+    {
+      "start": 187.5,
+      "end": 250.0,
+      "mean_CD_p": 1.2425904994283608,
+      "first_reversed_axis_sample_D": 0.0625,
+      "recirculation_length_D": 3.3122837271156635,
+      "stations": {
+        "1": {
+          "centerline_u": -0.0781610121846199,
+          "reverse_full_width_D": 0.8103165389252656,
+          "half_deficit_full_width_D": 1.4101701695885702
+        },
+        "2": {
+          "centerline_u": -0.08059187722802162,
+          "reverse_full_width_D": 0.6912044179281154,
+          "half_deficit_full_width_D": 1.3256383199305413
+        },
+        "3": {
+          "centerline_u": -0.03232555376291275,
+          "reverse_full_width_D": 0.34637630208597714,
+          "half_deficit_full_width_D": 1.1451666854468634
+        },
+        "4": {
+          "centerline_u": 0.11675352521091698,
+          "reverse_full_width_D": null,
+          "half_deficit_full_width_D": 0.9298410815602351
+        }
+      }
+    }
+  ]
+}

@@ -131,3 +131,43 @@ class DiskPanels:
         moment[:, :, :self.na] *= arc[:, :, None, None]
         moment[:, :, self.na:] *= ray[:, :, None, None]
         return self.positions.reshape(-1, 3), moment.reshape(-1, 3)
+
+
+class TandemPanels(DiskPanels):
+    """Coupled slip conditions for two equal, parallel disks in a common frame."""
+
+    def __init__(self, nr, phi, offset):
+        super().__init__(nr, phi)
+        # With tilt the streamwise separation has an in-plane component, so
+        # the interaction between the disks need not preserve Fourier modes.
+        # Assemble the fixed operator once, including both cross influences.
+        local = self._influence(self.targets)
+        front = self._influence(self.targets-offset)
+        rear = front if offset[2] == 0 else self._influence(self.targets+offset)
+        self.inverse = np.linalg.pinv(np.block([[local, front], [rear, local]]), rcond=1e-10)
+        self.offset = offset
+        self.targets = np.stack((self.targets, self.targets+offset))
+
+    def _influence(self, targets):
+        # Columns are closed sectors. Their inner arc and right ray are the
+        # oppositely oriented outer arc and left ray of adjacent sectors.
+        points = targets.reshape(-1, 3)
+        matrix = np.empty((len(points), len(points)))
+        for i in range(0, len(points), 32):
+            delta = points[i:i+32, None, None, None, :]-self.positions
+            r2 = np.sum(delta**2, axis=-1)+self.core**2
+            ux = (self.dl[..., 1]*delta[..., 2]-self.dl[..., 2]*delta[..., 1])/(4*np.pi*r2**1.5)
+            arc = ux[..., :self.na].sum(axis=-1)
+            ray = ux[..., self.na:].sum(axis=-1)
+            arc[:, 1:] -= arc[:, :-1]
+            matrix[i:i+32] = (arc+ray-np.roll(ray, -1, axis=2)).reshape(len(delta), -1)
+        return matrix
+
+    def solve(self, incident_x):
+        mu = np.einsum("ij,j->i", self.inverse, -incident_x.ravel())
+        return mu.reshape(incident_x.shape)
+
+    def sources(self, mu):
+        p, first = super().sources(mu[0])
+        _, second = super().sources(mu[1])
+        return np.concatenate((p, p+self.offset)), np.concatenate((first, second))

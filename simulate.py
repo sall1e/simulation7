@@ -135,54 +135,70 @@ def run(cfg, end_time, start_time, stride, output):
     print(f"Results written to {output.resolve()}")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(*, tandem=False):
+    description = "Two identical disks in tandem along the x-axis." if tandem else __doc__
+    parser = argparse.ArgumentParser(description=description)
     sub = parser.add_subparsers(dest="command", required=True)
-    default_results = Path(__file__).resolve().parent / "results" / "rim3d"
+    default_results = Path(__file__).resolve().parent / "results" / ("tandem" if tandem else "rim3d")
     live = sub.add_parser("live", help="display the rim-shed vortons and pressure drag as they evolve")
     batch = sub.add_parser("run", help="save the rim-shedding wake, pressure and drag")
     for command in (live, batch):
+        if tandem:
+            command.add_argument("--distance", type=float, default=1.,
+                                 help="center-to-center distance along x in disk diameters (default 1)")
         command.add_argument("--dt", "--delta-tau", type=float, default=.1,
                              help="dimensionless time per physical step (default 0.1)")
         command.add_argument("--duration", type=float, default=40., help="final tU/D (default 40)")
         command.add_argument("--average-from", type=float, help="start of averaging (default halfway)")
         command.add_argument("--resolution", type=int, default=12, help="disk resolution (default 12)")
         command.add_argument("--nphi", type=int, default=32, help="particles per rim ring (default 32)")
+        command.add_argument("--tilt-deg", type=float, default=0.,
+                             help="rotate the disk about y, moving +z toward +x (default 0)")
         command.add_argument("--perturbation", type=float, default=DEFAULT_PERTURBATION,
                              help="peak startup crossflow Uy/U (default %(default)g, 0 for axial inflow)")
         command.add_argument("--backend", choices=("auto", "numpy", "cuda"), default="auto",
                              help="direct induction solver (auto uses CUDA when CuPy is available)")
-    batch.add_argument("--output", type=Path, default=default_results)
+    batch.add_argument("--output", type=Path, help=f"output directory (default: results/{default_results.name})")
     batch.add_argument("--frame-stride", type=int, default=4, help="steps per archived frame")
-    solver = sub.add_parser("legacy-run", help="run the earlier filament impulse model")
-    solver.add_argument("--duration", type=float, default=72.)
-    solver.add_argument("--average-from", type=float, default=36.)
-    solver.add_argument("--frame-stride", type=int, default=4, help="time steps per saved frame")
-    solver.add_argument("--dt", "--delta-tau", type=float, default=Config.dt)
-    solver.add_argument("--nphi", type=int, default=Config.nphi, help="vortons per free loop")
-    solver.add_argument("--radial", type=int, default=Config.radial, help="radial disk panel rows")
-    solver.add_argument("--core", type=float, default=Config.core, help="wake core radius / D")
-    solver.add_argument("--outlet", type=float, default=Config.outlet, help="wake truncation x/D")
-    solver.add_argument("--output", type=Path, default=default_results.parent / "legacy")
+    if not tandem:
+        solver = sub.add_parser("legacy-run", help="run the earlier filament impulse model")
+        solver.add_argument("--duration", type=float, default=72.)
+        solver.add_argument("--average-from", type=float, default=36.)
+        solver.add_argument("--frame-stride", type=int, default=4, help="time steps per saved frame")
+        solver.add_argument("--dt", "--delta-tau", type=float, default=Config.dt)
+        solver.add_argument("--nphi", type=int, default=Config.nphi, help="vortons per free loop")
+        solver.add_argument("--radial", type=int, default=Config.radial, help="radial disk panel rows")
+        solver.add_argument("--core", type=float, default=Config.core, help="wake core radius / D")
+        solver.add_argument("--outlet", type=float, default=Config.outlet, help="wake truncation x/D")
+        solver.add_argument("--output", type=Path, default=default_results.parent / "legacy")
     for command in ("animate", "gif"):
         view = sub.add_parser(command, help="replay or export a saved run")
         view.add_argument("data", nargs="?", type=Path,
                           default=default_results / "wake.npz",
-                          help="saved wake (default: results/rim3d/wake.npz)")
+                          help=f"saved wake (default: results/{default_results.name}/wake.npz)")
         if command == "gif":
             view.add_argument("--output", type=Path, help="default: GIF beside the input archive")
     args = parser.parse_args()
     if args.command in ("live", "run"):
         average_from = args.duration / 2 if args.average_from is None else args.average_from
+        distance = args.distance if tandem else None
         try:
             if args.command == "live":
                 from wake_plot import live_mesh
                 live_mesh(args.resolution, args.duration, average_from, delta_tau=args.dt, nphi=args.nphi,
-                          perturbation=args.perturbation, backend=args.backend)
+                          perturbation=args.perturbation, backend=args.backend, tilt_deg=args.tilt_deg,
+                          distance=distance)
             else:
                 from rim_run import run_rim
+                name = default_results.name
+                if tandem and distance != 1.:
+                    name += f"_{distance:g}D"
+                if args.tilt_deg:
+                    name += f"_tilt_{args.tilt_deg:g}"
+                output = args.output or default_results.with_name(name)
                 run_rim(args.resolution, args.nphi, args.dt, args.duration, average_from,
-                        args.frame_stride, args.output, perturbation=args.perturbation, backend=args.backend)
+                        args.frame_stride, output, perturbation=args.perturbation,
+                        backend=args.backend, tilt_deg=args.tilt_deg, distance=distance)
         except ValueError as exc:
             parser.error(str(exc))
     elif args.command == "legacy-run":
@@ -194,7 +210,7 @@ def main():
             parser.error(str(exc))
     else:
         if not args.data.is_file():
-            parser.error(f"no saved wake at {args.data}. Run 'python simulate.py run' first.")
+            parser.error(f"no saved wake at {args.data}. Run 'python {parser.prog} run' first.")
         output = None
         if args.command == "gif":
             import matplotlib

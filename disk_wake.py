@@ -115,12 +115,8 @@ def match_area(nodes, wanted):
     raise ArithmeticError("impulse projection failed; reduce the time step")
 
 
-def wall_clearance(nodes, gap):
-    """Shift loops just enough to keep each chord above the downstream face.
-
-    Clip each straight segment analytically to the projected disk cylinder.
-    Rigid translation preserves all three components of its vector area.
-    """
+def disk_chords(nodes):
+    """Clip each segment to the projected disk cylinder, returning axial bounds."""
     end = np.roll(nodes, -1, axis=1)
     delta = end-nodes
     yz, dyz = nodes[..., 1:], delta[..., 1:]
@@ -134,8 +130,15 @@ def wall_clearance(nodes, gap):
     # A segment parallel to the axis lies entirely inside or outside the cylinder.
     right = np.where(aa == 0, 1, right)
     intersects = np.where(aa == 0, cc <= 0, (disc >= 0) & (left <= right))
-    parameter = np.where(delta[..., 0] >= 0, left, right)
-    xmin = np.where(intersects, nodes[..., 0]+parameter*delta[..., 0], np.inf)
+    x0 = nodes[..., 0]+left*delta[..., 0]
+    x1 = nodes[..., 0]+right*delta[..., 0]
+    return (np.where(intersects, np.minimum(x0, x1), np.inf),
+            np.where(intersects, np.maximum(x0, x1), -np.inf), .5*(left+right))
+
+
+def wall_clearance(nodes, gap):
+    """Keep each chord above the downstream face, preserving vector area."""
+    xmin, _, _ = disk_chords(nodes)
     shift = np.maximum(0, gap-np.min(xmin, axis=1))
     nodes[..., 0] += shift[:, None]
     return shift

@@ -3,21 +3,24 @@
 import numpy as np
 
 
-def dimensional_load(mean_force_over_rho_u2_d2, benchmark_cd):
-    """Convert the impulse force into drag and a disk-averaged pressure jump."""
+def dimensional_load(mean_force_over_rho_u2_d2, benchmark_cd, axial_projection=1., *, disk_count=1):
+    """Convert total force into drag and a pressure jump averaged over all disks."""
     diameter_m = 1.0
     freestream_m_s = 1.0
     density_kg_m3 = 1.225  # Standard sea-level air at 15 °C.
     area = np.pi * diameter_m**2 / 4
     dynamic_pressure = 0.5 * density_kg_m3 * freestream_m_s**2
     drag = mean_force_over_rho_u2_d2 * density_kg_m3 * freestream_m_s**2 * diameter_m**2
-    jump = drag / area
-    benchmark_jump = benchmark_cd * dynamic_pressure
-    return dict(diameter_m=diameter_m, freestream_m_s=freestream_m_s,
-                density_kg_m3=density_kg_m3, projected_area_m2=area,
-                dynamic_pressure_pa=dynamic_pressure, mean_drag_n=drag,
-                mean_pressure_jump_pa=jump, benchmark_equivalent_pressure_jump_pa=benchmark_jump,
-                benchmark_drag_n=benchmark_jump*area, pressure_jump_difference_pa=jump-benchmark_jump)
+    projected_area = area * axial_projection * disk_count
+    jump = drag / projected_area
+    load = dict(diameter_m=diameter_m, freestream_m_s=freestream_m_s,
+                density_kg_m3=density_kg_m3, projected_area_m2=projected_area,
+                dynamic_pressure_pa=dynamic_pressure, mean_drag_n=drag, mean_pressure_jump_pa=jump)
+    if benchmark_cd is not None:
+        benchmark_jump = benchmark_cd * dynamic_pressure
+        load.update(benchmark_equivalent_pressure_jump_pa=benchmark_jump,
+                    benchmark_drag_n=benchmark_jump*area, pressure_jump_difference_pa=jump-benchmark_jump)
+    return load
 
 
 def crossing(x0, x1, v0, v1):

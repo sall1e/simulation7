@@ -8,6 +8,27 @@ from rim_wake import RimWake, RingKernel
 
 
 class RimTests(unittest.TestCase):
+    def test_tilted_disk_release_and_no_penetration(self):
+        wake = RimWake(4, 12, perturbation=0, backend="numpy", tilt_deg=15)
+        angle = np.deg2rad(15)
+        sine, cosine = np.sin(angle), np.cos(angle)
+        normal = np.array([cosine, 0, -sine])
+        np.testing.assert_array_equal(wake.stream(2.), [1., 0., 0.])
+        for _ in range(5):
+            wake.advance()
+        newest = wake.particles()[-1]
+        np.testing.assert_allclose(newest[3], .5*np.array([sine, 0, cosine]), atol=1e-14)
+        np.testing.assert_allclose(newest[9], -.5*np.array([sine, 0, cosine]), atol=1e-14)
+        np.testing.assert_allclose(np.linalg.norm(newest, axis=-1), .5, atol=1e-14)
+        self.assertGreater((wake.particles()[:-1] @ normal).max(), 1e-5)
+        self.assertGreaterEqual((wake.particles() @ normal).min(), -1e-14)
+        targets = wake.to_world(wake.disk.targets)
+        np.testing.assert_allclose(wake.flow3d(targets) @ normal, 0., atol=1e-11)
+        self.assertGreater(np.ptp(wake.front_map, axis=1).max(), 1e-5)
+        jump = (wake.pressure_front-wake.pressure_back) @ wake.pressure.areas
+        self.assertAlmostEqual(wake.force_n, jump*cosine)
+        self.assertAlmostEqual(wake.cd, wake.force_n/(.6125*np.pi/4))
+
     def test_uniform_release_and_no_penetration(self):
         wake = RimWake(nphi=24)
         self.assertEqual(wake.particles().shape, (0, 24, 3))

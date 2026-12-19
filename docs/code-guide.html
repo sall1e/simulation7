@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Від коду до формул · Обтікання диска</title>
+<style>
+  :root { color-scheme: light; --ink:#172f37; --muted:#4d6569; --green:#10675f; --line:#ceddd6; --rust:#aa4521; }
+  * { box-sizing:border-box }
+  body { margin:0; color:var(--ink); background:#f7f9f5; font:1.03rem/1.68 system-ui,"Segoe UI",sans-serif }
+  .layout { display:grid; grid-template-columns:14rem minmax(0,52rem); gap:clamp(2rem,5vw,5rem);
+    max-width:78rem; margin:auto; padding:3rem clamp(1rem,4vw,3rem) 5rem }
+  nav { align-self:start; position:sticky; top:1.4rem; max-height:calc(100vh - 3rem); overflow:auto;
+    font-size:.91rem; padding-right:1rem; border-right:1px solid var(--line) }
+  nav a { display:block; text-decoration:none; padding:.35rem .5rem; border-radius:4px }
+  nav a:hover, nav a[aria-current] { background:#deeee6 }
+  nav a::before { content:attr(data-n); color:var(--rust); margin-right:.7rem; font-variant-numeric:tabular-nums }
+  a { color:var(--green); text-underline-offset:.19em }
+  :focus-visible { outline:3px solid var(--rust); outline-offset:3px }
+  h1,h2,h3 { line-height:1.2; text-wrap:balance }
+  h1,h2 { font-family:Georgia,serif }
+  h1 { font-size:clamp(2.5rem,5.4vw,4.6rem); margin:.45rem 0 1.2rem; letter-spacing:-.03em }
+  h2 { font-size:clamp(1.8rem,3.2vw,2.45rem); margin:.4rem 0 1rem }
+  h3 { font-size:1.17rem; margin:1.8rem 0 .6rem }
+  section,footer { border-top:1px solid var(--line); margin-top:2.8rem; padding-top:1.25rem }
+  p { margin:.7rem 0 1rem }
+  .tag,nav strong { color:var(--rust); font-size:.77rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase }
+  nav strong { display:block; padding:.55rem }
+  .lead { font-size:1.16rem; color:#304c51 }
+  .small,figcaption,footer { color:var(--muted); font-size:.92rem }
+  main,section,article { min-width:0; overflow-wrap:anywhere }
+  code,pre { font: .93em/1.55 Consolas,"Courier New",monospace }
+  code { color:#125850; background:#e9f0eb; padding:.06em .22em; border-radius:3px }
+  pre { background:#19383f; color:#eef9f3; padding:1rem; border-radius:6px; overflow-x:auto; tab-size:4 }
+  pre code { background:none; padding:0; color:inherit; font-size:inherit }
+  .eq { background:#e5f1ea; border-left:3px solid var(--green); padding:.7rem 1rem; margin:1rem 0;
+    font:1.12rem/1.65 "Cambria Math",Georgia,serif }
+  sub,sup { line-height:0 }
+  table { width:100%; border-collapse:collapse; font-size:.94rem; margin:1rem 0 }
+  th,td { text-align:left; padding:.65rem .55rem; border-bottom:1px solid var(--line); vertical-align:top }
+  th { background:#e8f0eb }
+  td:first-child { width:32% }
+  li+li { margin-top:.55rem }
+  ul,ol { padding-left:1.4rem }
+  details { border-block:1px solid var(--line); padding:.75rem 0; margin:1rem 0 }
+  summary { cursor:pointer; color:var(--green); font-weight:600 }
+  figure { margin:1.3rem 0; background:white; border:1px solid var(--line); border-radius:8px; padding:clamp(.7rem,2vw,1.35rem) }
+  svg { display:block; margin:auto; width:100%; max-width:42rem; font:16px system-ui; fill:var(--ink) }
+  figcaption { margin-top:.8rem }
+  .control { display:flex; flex-wrap:wrap; gap:.8rem; align-items:center; font-weight:600 }
+  input { flex:1; min-width:8rem; accent-color:var(--green) }
+  output { font-variant-numeric:tabular-nums }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:.4rem; margin:.9rem 0 0; font-size:.86rem; color:var(--muted) }
+  .stats div { border-top:1px solid var(--line); padding:.5rem 0 }
+  .stats b { display:block; font-size:1.06rem; color:var(--ink); font-variant-numeric:tabular-nums }
+  @media(max-width:900px) {
+    .layout { display:block; padding-top:1rem }
+    nav { position:static; max-height:none; margin-bottom:1.5rem; border:0; border-bottom:1px solid var(--line); padding:0 0 .6rem }
+    nav a { display:inline-block; padding:.24rem .4rem }
+    nav strong { display:none }
+  }
+  @media(max-width:560px) {
+    .stats { grid-template-columns:repeat(2,1fr) }
+    td,th { padding:.5rem .3rem }
+    body { font-size:1rem }
+    nav a::before { display:none }
+  }
+  @media print {
+    .layout { display:block; padding:0 }
+    nav,input { display:none }
+    figure,pre,tr,.eq { break-inside:avoid }
+    pre { color:var(--ink); white-space:pre-wrap }
+    h2,h3 { break-after:avoid }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+<nav aria-label="Зміст">
+  <strong>Зміст</strong>
+  <a data-n="01" href="#start">Точка входу</a>
+  <a data-n="02" href="#state">Дані й координати</a>
+  <a data-n="03" href="#advance">Один крок</a>
+  <a data-n="04" href="#trace">Перші 20 кроків</a>
+  <a data-n="05" href="#velocity">Поле швидкості</a>
+  <a data-n="06" href="#disk">Умова на диску</a>
+  <a data-n="07" href="#release">Випуск і рух</a>
+  <a data-n="08" href="#geometry">Геометрія нитки</a>
+  <a data-n="09" href="#pressure">Тиск</a>
+  <a data-n="10" href="#drag">Сила й опір</a>
+  <a data-n="11" href="#results">Архів і графіки</a>
+  <a data-n="12" href="#check">Перевірка</a>
+  <a data-n="13" href="#tandem">Два диски</a>
+  <a data-n="14" href="#other">Інші моделі</a>
+</nav>
+<main id="top">
+<header>
+  <div class="tag">Обтікання диска · Python / NumPy</div>
+  <h1>Від коду до формул</h1>
+  <p class="lead">Що відбувається між викликом <code>wake.advance()</code> і появою нового значення <code>wake.cd</code>? Простежимо, як програма пересуває вихрові нитки, додає наступну нитку на кромці й обчислює силу тиску на диск.</p>
+  <p>Основний приклад стосується одного диска. Для <a href="#tandem">двох дисків</a> окремо показано, як змінюються рівняння й масиви. Почніть з <a href="#advance">одного кроку</a>. Щоб побачити числа, перейдіть до <a href="#trace">траєкторії першого вортона</a>. Для перевірки готового результату є <a href="#check">приклад обчислення сили з архіву</a>.</p>
+  <p class="small"><a href="how-it-works.html">Фізична картина</a> · <a href="../notes/commands.md">Команди</a> · <a href="../README.md">Опис проєкту</a></p>
+</header>
+
+<section id="start">
+  <div class="tag">01 · <a href="../simulate.py">simulate.py</a></div>
+  <h2>Звідки почати читати код</h2>
+  <p>У кінці файла Python викликає <code>main()</code>. Функція читає команду та параметри через <code>argparse</code>. Для короткого досліду з кореня проєкту виконайте</p>
+  <pre><code>python simulate.py run --backend numpy --duration 2 --frame-stride 1 --output results/guide</code></pre>
+  <p>Це 20 кроків по 0,1. Без <code>--average-from</code> усереднення починається з половини тривалості. Тут воно охоплює розгін. Для аналізу сформованого сліду в проєкті є довший розрахунок за 20–40 с.</p>
+  <table>
+    <thead><tr><th>Команда</th><th>Куди передається керування</th></tr></thead>
+    <tbody>
+      <tr><td><code>run</code></td><td><a href="../rim_run.py">rim_run.run_rim()</a> створює <code>RimWake</code>, збирає історію та записує файли. Тривалість має бути кратною <code>dt</code>.</td></tr>
+      <tr><td><code>live</code></td><td><a href="../wake_plot.py">wake_plot.live_mesh()</a> створює той самий <code>RimWake</code>, показує кожен крок і накопичує середній опір методом трапецій.</td></tr>
+      <tr><td><code>animate</code>, <code>gif</code></td><td><code>wake_plot.animate()</code> читає готовий <code>wake.npz</code>. Відтворення не викликає <code>advance()</code>.</td></tr>
+      <tr><td><code>legacy-run</code></td><td><code>simulate.run()</code> працює з <code>disk_wake.Wake</code>. Тут силу визначає зміна імпульсу. <a href="#other">Деталі старої моделі</a>.</td></tr>
+    </tbody>
+  </table>
+  <p>Основний ланцюжок для <code>run</code> можна скоротити до такого псевдокоду.</p>
+  <pre><code>main() → run_rim(...)
+    wake = RimWake(...)
+    for step, time in enumerate(times):
+        if step:
+            wake.advance()
+        зберегти тиск, силу, імпульс
+        if step in frames:
+            зберегти поле швидкості й координати
+    window_mean(...) → measurements(...) → файли</code></pre>
+</section>
+
+<section id="state">
+  <div class="tag">02 · <a href="../rim_wake.py">rim_wake.py</a></div>
+  <h2>Що зберігає RimWake</h2>
+  <p>Довжину вимірюємо в діаметрах D, швидкість — в одиницях U∞, час — за формулою τ = tU∞/D. За D = 1 м і U∞ = 1 м/с числове значення τ збігається з часом у секундах. У коді <code>t = self.step*self.dt</code> означає саме τ.</p>
+  <p><code>RimWake.__init__()</code> перевіряє параметри, вибирає спосіб обчислення швидкості, створює <code>DiskPanels</code> і <code>FacePressure</code>. На кроці 0 вільних ниток ще немає. Виклик <code>_load()</code> задає початкову історію для похідної за часом.</p>
+  <details>
+    <summary>Як читати індекси та операції NumPy</summary>
+    <ul>
+      <li><code>nodes[-1]</code> вибирає останню нитку, <code>nodes[..., 0]</code> — координату x′ всіх вузлів. Три крапки зберігають попередні осі.</li>
+      <li><code>gamma[:, None, None]</code> змінює форму (L,) на (L, 1, 1). При множенні на масив (L, N, 3) кожна Γ поширюється на всі вузли й компоненти своєї нитки.</li>
+      <li><code>*</code> множить поелементно. <code>(a*b).sum(axis=-1)</code> для векторів дає скалярний добуток, <code>np.cross(a, b)</code> — векторний. Оператор <code>@</code> виконує матричний добуток або скалярний добуток двох одновимірних масивів.</li>
+    </ul>
+  </details>
+  <p>Нехай L — кількість активних ниток, N = <code>nphi</code> — кількість вузлів на кожній, M = <code>resolution</code> — кількість радіальних зон. Типові значення N = 32, M = 12.</p>
+  <table>
+    <thead><tr><th>Поле об’єкта</th><th>Форма масиву та зміст</th></tr></thead>
+    <tbody>
+      <tr><td><code>phi</code>, <code>rim</code></td><td>(N,) і (N, 3). Кути φⱼ = 2πj/N та початкові точки (0, ½ cos φⱼ, ½ sin φⱼ).</td></tr>
+      <tr><td><code>nodes</code></td><td>(L, N, 3). <code>nodes[i, j, 0]</code> — координата x′ вузла j нитки i в системі диска.</td></tr>
+      <tr><td><code>gamma</code>, <code>birth</code>, <code>remeshed</code></td><td>По (L,). Кожна нитка має спільну циркуляцію Γᵢ, час появи τᵢ та ознаку перерозподілу вузлів.</td></tr>
+      <tr><td><code>bound</code></td><td>(M, N). Інтенсивності μ зв’язаних контурів на диску. Їх переобчислюють зі зміною поля швидкості.</td></tr>
+      <tr><td><code>_sources</code></td><td>Трійка масивів (S, 3), (S, 3), (S,) для координат джерел, вихрових моментів та радіусів ядер. S включає диск і додаткові точки інтегрування.</td></tr>
+      <tr><td><code>front_map</code>, <code>back_map</code></td><td>По (M, N) значень тиску в Па. <code>mean(axis=-1)</code> усереднює сектори кожної зони й залишає M значень.</td></tr>
+    </tbody>
+  </table>
+  <h3>Дві системи координат</h3>
+  <p>У світовій системі потік після розгону спрямований уздовж +x. У системі диска вісь x′ завжди нормальна до диска. <code>disk_rotation(α)</code> будує матрицю повороту навколо y для кута <code>--tilt-deg</code>. Вектори в NumPy записано рядками, тому <code>to_world()</code> множить на <code>rotation.T</code>, а <code>to_disk()</code> — на <code>rotation</code>.</p>
+  <div class="eq">x = x′ cos α + z′ sin α &nbsp; · &nbsp; y = y′ &nbsp; · &nbsp; z = −x′ sin α + z′ cos α</div>
+  <p>Наприклад, при α = 15° вузол j = 8 із 32 стартує в (0, 0, 0,5) у системі диска. У світі його x ≈ 0,1294 і z ≈ 0,4830. <code>particles()</code> повертає копію світових координат. Властивість <code>theta</code> обчислює поточний світовий кут <code>atan2(z, y) % (2*np.pi)</code>. Початковий <code>phi</code> залишається сталим.</p>
+</section>
+
+<section id="advance">
+  <div class="tag">03 · RimWake.advance()</div>
+  <h2>Один крок від τ до τ + Δτ</h2>
+  <p>Метод змінює об’єкт на місці. Після <code>wake.advance()</code> читайте нові значення з <code>wake.nodes</code>, <code>wake.gamma</code> та <code>wake.cd</code>. Присвоєння <code>wake = wake.advance()</code> втратить посилання на об’єкт, бо метод повертає <code>None</code>.</p>
+  <ol>
+    <li><strong>Прогноз на пів кроку.</strong> <a href="#convection"><code>convection()</code></a> обчислює швидкість старих вузлів за попередніми <code>_sources</code>. Із неї утворюється тимчасовий масив <code>mid</code>. <code>_enforce_wall(mid, self.nodes)</code> перевіряє перетин диска.</li>
+    <li><strong>Рух на повний крок.</strong> Для <code>mid</code> і часу <code>tm</code> перший виклик <a href="#disk"><code>bound_solution()</code></a> підбирає зв’язані вихори. <code>sources()</code> об’єднує їх із вільними. Друга оцінка швидкості пересуває початкові вузли на цілий крок.</li>
+    <li><strong>Обробка геометрії.</strong> Метод перевіряє скінченність координат і стінку, збільшує <code>step</code>, прибирає нитки, що повністю вийшли, та викликає <a href="#geometry"><code>_clip_outlet()</code> і <code>_remesh()</code></a>. Після цього ще раз перевіряє стінку та вихід.</li>
+    <li><strong>Оцінка перед випуском.</strong> Другий <code>bound_solution()</code> дає поле в кінці кроку без нової нитки. <code>velocity()</code> на кромці дає <code>edge</code>, з якого обчислюють <a href="#release"><code>shed_head</code> і нову Γ</a>.</li>
+    <li><strong>Додавання нитки.</strong> Зростають <code>gamma</code>, <code>birth</code>, <code>remeshed</code> та <code>nodes</code>. Третій <code>bound_solution()</code> враховує нову нитку. Результат і повний набір джерел зберігаються в <code>bound</code> та <code>_sources</code>.</li>
+    <li><strong>Вимірювання.</strong> <a href="#pressure"><code>_load()</code></a> викликає <code>FacePressure.update()</code> з оновленим полем. Тиск дає силу й опір. Наступний крок використовує координати, циркуляції та джерела. Тиск у рівняння руху вузлів не підставляється.</li>
+  </ol>
+  <div class="eq">X<sub>mid</sub> = Xₙ + ½ Δτ V(Xₙ, τₙ)<br>
+  Xₙ₊₁ = Xₙ + Δτ V(X<sub>mid</sub>, τₙ + ½ Δτ)</div>
+  <p>Це явний метод середньої точки. У формулі V включає повторний розрахунок поля для відповідної геометрії. На першому кроці обидва масиви старих вузлів порожні. Перша нитка з’являється при τ = 0,1 і починає рухатися на другому кроці.</p>
+</section>
+
+<section id="trace">
+  <div class="tag">04 · Числовий приклад</div>
+  <h2>Простежте один вортон</h2>
+  <p>Помаранчева точка — вузол <code>nodes[0, 0]</code> першої нитки в проєкції на площину xy. Пересувайте повзунок, щоб порівняти його положення з величинами, які програма обчислює для <strong>нової</strong> нитки та всього диска.</p>
+  <figure>
+    <div class="control">
+      <label for="step">Крок <output id="which" for="step">10</output> / 20</label>
+      <input id="step" type="range" min="1" max="20" value="10">
+      <output id="time" for="step">τ = 1,0</output>
+    </div>
+    <svg viewBox="0 0 520 254" role="img" aria-label="Положення першого вортона відносно кромки диска за перші дві секунди">
+      <path d="M58 50H478 M58 110H478 M58 170H478 M58 230H478 M178 50V230 M298 50V230 M418 50V230" fill="none" stroke="#d5e3da"/>
+      <path d="M58 35V230H486" stroke="#728688" fill="none"/>
+      <path d="M58 110V230" stroke="#19383f" stroke-width="6"/>
+      <g text-anchor="end"><text x="45" y="21">y/D</text><text x="45" y="55">0,6</text><text x="45" y="115">0,5</text><text x="45" y="175">0,4</text><text x="45" y="235">0,3</text></g>
+      <g text-anchor="middle"><text x="58" y="249">0</text><text x="178" y="249">0,2</text><text x="298" y="249">0,4</text><text x="418" y="249">0,6</text><text x="495" y="249">x/D</text></g>
+      <text x="74" y="147">кромка</text>
+      <polyline id="path" fill="none" stroke="#91afa9" stroke-dasharray="4 4" stroke-width="2"/>
+      <polyline id="past" fill="none" stroke="#10675f" stroke-width="3"/>
+      <circle id="dot" r="7" cx="96.33" cy="70.57" fill="#bc4b21" stroke="white" stroke-width="2"/>
+    </svg>
+    <div class="stats">
+      <div>x/D · перший вузол<b id="px">0,063878</b></div>
+      <div>y/D · перший вузол<b id="py">0,565719</b></div>
+      <div>Кількість вузлів<b id="count">320</b></div>
+      <div>H · shed_head<b id="head">0,365704</b></div>
+      <div>Γ · нова нитка<b id="gamma">−0,0365704</b></div>
+      <div>Γ · перша нитка<b>−6,62873·10⁻⁶</b></div>
+      <div>C<sub>D,p</sub> · диск<b id="cd">1,013261</b></div>
+      <div>Fₓ · диск, Н<b id="force">0,487436</b></div>
+      <div>ε · перша нитка<b id="core">0,131149</b></div>
+    </div>
+    <figcaption>Дані 20 викликів <code>advance()</code> з типовими параметрами й <code>backend="numpy"</code>. Вісь y показує фрагмент біля кромки. Пунктир позначає решту траєкторії. Сторінка читає вбудовані числа, радіус ядра обчислює за віком нитки.</figcaption>
+  </figure>
+  <p>На кроці 10 маємо H ≈ 0,365704. Тоді <code>gamma[-1]</code> = −0,1 × 0,365704 ≈ −0,0365704. У першої нитки <code>gamma[0]</code> зберігає значення з кроку 1. Вона рухається вже 0,9 одиниці часу, тому її ядро ширше, ніж у нової.</p>
+  <details>
+    <summary>Відтворити значення в Python</summary>
+    <p>Запустіть код з кореня проєкту. Після номера кроку йдуть x, y першого вузла, H, Γ останньої нитки, коефіцієнт опору і сила в ньютонах.</p>
+    <pre><code id="trace-code">from rim_wake import RimWake
+w = RimWake(backend="numpy")
+for _ in range(20):
+    w.advance()
+    print(w.step, *w.nodes[0, 0, :2], w.shed_head, w.gamma[-1], w.cd, w.force_n)</code></pre>
+    <p>На цих 20 кроках нитки ще не виходили з області й не зазнавали перерозподілу. Для довгого розрахунку перевіряйте <code>birth</code> та <code>remeshed</code>.</p>
+  </details>
+</section>
+
+<section id="velocity">
+  <div class="tag">05 · <a href="../rim_wake.py">rim_wake.py</a> / <a href="../rim_induction.py">rim_induction.py</a> / <a href="../disk_wake.py">disk_wake.py</a></div>
+  <h2>Як із координат отримати швидкість</h2>
+  <h3>1. Зовнішній потік</h3>
+  <p><code>bulk(t)</code> плавно збільшує поздовжню швидкість до одиниці. <code>stream(t)</code> додає у світовій системі коротке збурення вздовж y з амплітудою a = <code>perturbation</code>. Типово a = 10⁻⁶.</p>
+  <div class="eq">Uₓ = sin²[(π/2) min(τ/2, 1)]<br>Uᵧ = a sin²(πτ/2) при 0 &lt; τ &lt; 2, інакше 0 &nbsp; · &nbsp; U<sub>z</sub> = 0</div>
+  <p>Після τ = 2 поперечна складова зовнішнього потоку зникає. Вихори й далі можуть створювати поперечну швидкість. Параметр <code>--perturbation 0</code> вимикає початкове збурення.</p>
+  <h3>2. Від нитки до джерел</h3>
+  <p>Циркуляція задає інтенсивність цілої нитки. Для обчислення поля потрібен ще напрям кожного елемента. <code>moments(nodes)</code> бере сусідів уздовж нитки. <code>np.roll(..., axis=1)</code> замикає індекси, тому перед j = 0 стоїть N − 1.</p>
+  <div class="eq">s = np.sinc(2/N) = sin(2π/N) / (2π/N)<br>
+    mᵢⱼ = (Γᵢ/s) (Xᵢ,ⱼ₊₁ − Xᵢ,ⱼ₋₁) / 2</div>
+  <p>На колі центральна різниця має довжину R sin(2π/N). Ділення на s дає довжину дуги R·2π/N. Коли нитка деформується, змінюються і напрямок, і довжина вектора m.</p>
+  <p><code>cores(t)</code> збільшує ядро з віком нитки. Коефіцієнт 0,002 задає ефективне розширення в цій моделі.</p>
+  <div class="eq">εᵢ = √[0,1² + 4 · 0,002 · max(0, τ − τᵢ)]</div>
+  <p>Для самого поля <code>free_sources(nodes, t)</code> обчислює ваги по ребрах. Кожну хорду довжини ℓ ділить на <code>max(1, ceil(ℓ/(1.5*ε)))</code> частин. Внутрішні точки отримують вагу Γ Δℓ⃗ /s, кінці — по половині. У спільному вузлі половинки сусідніх ваг додаються. Без поділу це та сама формула, що в <code>moments()</code>. Додаткові точки існують лише під час інтегрування.</p>
+  <h3>3. Сума Біо–Савара</h3>
+  <p><code>sources()</code> приєднує до вільних джерел внески диска. <code>velocity(points, sources, t)</code> тимчасово перетворює масив точок на рядки по три координати, викликає <code>self.induce</code>, відновлює форму та додає <code>to_disk(stream(t))</code>.</p>
+  <div class="eq">dₖ = P − Xₖ<br>u(P) = U′ + (1/4π) Σₖ (mₖ × dₖ) / (|dₖ|² + εₖ²)<sup>3/2</sup></div>
+  <p>Векторний добуток визначає напрямок. Наприклад, для m = (0, 0, 1) і d = (0, 1, 0) внесок спрямований уздовж −x. Доданок ε² обмежує швидкість поблизу джерела. Коли задано <code>probe_core</code>, функція <code>np.hypot</code> замінює ε² на ε² + ε²<sub>probe</sub>.</p>
+  <p><code>select_velocity()</code> повертає назву обчислювача і функцію. На CPU <code>disk_wake.velocity()</code> викликає <code>induction()</code>, яка обробляє точки блоками. Наприклад, <code>zy-yz</code> відповідає сумі mᵧd<sub>z</sub> − m<sub>z</sub>dᵧ з урахуванням знаменника. На GPU <code>_cuda_velocity()</code> компілює і перевіряє ядро CuPy. На кожну точку припадає група з 32 потоків, що підсумовують внески джерел. За <code>auto</code> невдала ініціалізація CUDA переводить розрахунок на NumPy.</p>
+  <h3>Яку функцію викликати для вимірювання</h3>
+  <ul>
+    <li><code>flow_disk(points)</code> використовує поточні <code>_sources</code>. Координати й компоненти швидкості задано в системі диска.</li>
+    <li><code>flow3d(points)</code> приймає світові точки форми (..., 3), переводить їх у систему диска та повертає швидкість у світових осях.</li>
+    <li><code>flow(x, r)</code> вибирає світові точки (x, r, 0) й повертає uₓ, uᵧ. Тут r може бути від’ємним.</li>
+    <li><code>flow_plane(x, y)</code> будує сітку перерізу. Без нахилу це z = 0 і (uₓ, uᵧ). При нахилі це y = 0 і (uₓ, u<sub>z</sub>), а другий аргумент задає координати z.</li>
+  </ul>
+</section>
+
+<section id="disk">
+  <div class="tag">06 · <a href="../rim_induction.py">DiskPanels</a></div>
+  <h2>Як диск зупиняє нормальний потік</h2>
+  <p>У центрі кожного сектора хочемо отримати uₓ′ ≈ 0. Дотичні компоненти можуть бути ненульовими. <code>RimWake.bound_solution(nodes, t)</code> спочатку обчислює швидкість від потоку та вільних ниток у <code>disk.targets</code>. Компонента <code>incident[..., 0]</code> показує, яку швидкість треба компенсувати.</p>
+  <div class="eq">A μ = −u<sub>incident, x′</sub> &nbsp; ⟹ &nbsp; u<sub>incident, x′</sub> + A μ ≈ 0</div>
+  <ol>
+    <li><code>DiskPanels.__init__()</code> ділить радіус на M зон ширини Δr = 0,5/M. <code>radial(φ)</code> повертає eᵣ = (0, cos φ, sin φ). Множення на радіуси середин зон дає M × N контрольних точок. Ядро диска дорівнює Δr/2.</li>
+    <li>Матриця A описує нормальну швидкість від одиничних контурів. Поворот на кут сектора лише переставляє кутові індекси. Тому достатньо обчислити вплив для вихідного сектора кожної зони й застосувати <code>rfft</code> за кутом.</li>
+    <li>Для N = 32 виходить 17 частотних блоків по M × M. <code>pinv(..., rcond=1e-10)</code> заздалегідь будує псевдообернені матриці, відкидаючи надто малі сингулярні значення. <code>solve()</code> трансформує праву частину, множить кожен блок через <code>einsum</code> та повертає μ у сектори через <code>irfft</code>.</li>
+    <li><code>DiskPanels.sources(mu)</code> множить вектори ребер <code>dl</code> на різниці інтенсивностей. На дузі це μᵢⱼ − μᵢ₊₁,ⱼ, на промені — μᵢⱼ − μᵢ,ⱼ₋₁. Зовні диска μ = 0. За однакових μ сусідні контури на спільному ребрі взаємно компенсуються.</li>
+  </ol>
+  <p>Перетворення Фур’є тут прискорює розв’язання задачі для нерухомого диска. Вільні нитки можуть мати довільну тривимірну форму. Їхній внесок у швидкість обчислюється прямим підсумовуванням.</p>
+</section>
+
+<section id="release">
+  <div class="tag">07 · RimWake.advance() / convection()</div>
+  <h2>Як з’являється наступна нитка</h2>
+  <p>У кінці кроку <code>edge</code> має форму (кількість дисків, N, 3) і містить швидкості на кромці до випуску з пробним ядром 0,1. Оскільки <code>rim</code> має радіус ½, вираз <code>2*self.rim</code> дає радіальні одиничні вектори. Сума добутків по трьох координатах — це скалярний добуток.</p>
+  <pre><code>radial = (edge*2*self.rim).sum(axis=-1)
+heads = 2*np.mean(edge[..., 0]**2 + radial**2, axis=1)
+self.shed_head = float(heads[0]) if self.distance is None else heads
+self.gamma = np.append(self.gamma, -dt*self.shed_head)</code></pre>
+  <div class="eq">uᵣ = u · eᵣ &nbsp; · &nbsp; H = 2 ⟨uₓ′² + uᵣ²⟩<sub>φ</sub> &nbsp; · &nbsp; Γ<sub>нова</sub> = −Δτ H</div>
+  <p>Модель припускає малу швидкість із внутрішнього боку зсувного шару. Зовнішню оцінює як подвоєну швидкість шару в площині, перпендикулярній до кромки. Підстановка у −U²<sub>зовн</sub>/2 дає множник −2. Азимутальна складова вздовж кромки сюди не входить. Усереднення квадратів дає одну Γ для замкненої нитки. Знак відповідає обходу від +y′ до +z′.</p>
+  <p>Величина H має два застосування. Вона задає циркуляцію при випуску й переходить у <code>FacePressure.update()</code> як <code>wake_head_defect</code>. Для обчислення тиску передають саме H, без множника Δτ.</p>
+  <h3 id="convection">Чим швидкість вузла відрізняється від швидкості поля</h3>
+  <p><code>convection()</code> вимірює поле у вузлах і на пробному колі перед диском при x′ = −0,1. Половина величини √(uₓ′² + uᵣ²) на цьому колі дає швидкість відриву v<sub>out</sub>. <code>np.interp(..., period=2*np.pi)</code> підбирає її за поточним кутом вузла.</p>
+  <div class="eq">w = exp(−[x′² + (r − 0,5)²] / 0,1²)<br>
+    Vₓ′ = (1 − w)uₓ′ &nbsp; · &nbsp; Vᵣ = (1 − w)uᵣ + w v<sub>out</sub> &nbsp; · &nbsp; Vθ = uθ</div>
+  <p>На самій кромці w = 1, тому початковий рух у меридіональній площині спрямований радіально назовні. Далі w прямує до нуля, і вузол рухається з місцевою швидкістю. Це пояснює, чому на <a href="#trace">другому кроці</a> у першого вузла помітно змінюється y, а x ще майже нульовий.</p>
+</section>
+
+<section id="geometry">
+  <div class="tag">08 · <a href="../disk_wake.py">disk_wake.py</a> / RimWake</div>
+  <h2>Що відбувається з деформованою ниткою</h2>
+  <p>Вузли можуть зібратися на одному боці нитки й залишити на іншому довгу хорду. Тут важливо розрізняти дві операції. <code>free_sources()</code> тимчасово додає точки для обчислення швидкості. <code>_remesh()</code> змінює самі координати N вузлів.</p>
+  <h3>Перерозподіл зі збереженням імпульсу</h3>
+  <p><code>_remesh(t)</code> вибирає нитку, якщо її найдовша хорда перевищує і поточне ядро ε, і 1,25 середньої довжини хорди. <code>redistribute()</code> замикає полігон, підсумовує довжини ребер і лінійно інтерполює x′, y′, z′ через рівні інтервали вздовж контуру.</p>
+  <div class="eq">A⃗ = ½ Σⱼ Xⱼ × Xⱼ₊₁ &nbsp; · &nbsp; I⃗<sub>нитки</sub> = Γ A⃗ / s &nbsp; для s = np.sinc(2/N)</div>
+  <p><code>area_vectors()</code> рахує векторну площу A⃗ до перерозподілу. З’єднання нових точок хордами може змінити площу. <code>match_area()</code> обчислює похибку, розв’язує для кожної нитки систему 3 × 3 і додає до вузлів малі поправки через векторний добуток дотичної та вектора множників. Перевірка повторюється до похибки меншої за 10⁻¹¹ або до вичерпання восьми ітерацій. За сталої Γ відновлення площі зберігає імпульс нитки.</p>
+  <p>Після цього <code>remeshed[i]</code> стає <code>True</code>. Та сама нитка зберігає час народження, але індекс j тепер може позначати іншу матеріальну точку.</p>
+  <h3>Диск і вихідна площина</h3>
+  <ul>
+    <li><code>_enforce_wall()</code> викликає <code>wall_clearance(nodes, 0.)</code>, якщо є вузли з x′ &lt; 0. Для кожної хорди функція знаходить частину всередині циліндра y′² + z′² ≤ 0,25. Якщо її мінімальний x′ від’ємний, уся нитка зміщується на потрібну відстань уздовж +x′. Це виявляє також перетин між вузлами.</li>
+    <li>Коли всі вузли досягли світового x ≥ 8, <code>advance()</code> додає їхній осьовий імпульс до <code>exported_impulse</code> і видаляє відповідні рядки. Для частково виведених ниток <code>_clip_outlet()</code> проєктує лише надлишок x на площину x = 8. Координати y і z у світі зберігаються, тому осьовий імпульс не змінюється.</li>
+  </ul>
+</section>
+
+<section id="pressure">
+  <div class="tag">09 · <a href="../rim_pressure.py">rim_pressure.py</a></div>
+  <h2>Як зі швидкості відновити тиск</h2>
+  <p><code>RimWake._load()</code> передає метод <code>self.flow_disk</code> через <code>lambda points: self.flow_disk(points+center)</code> у <code>FacePressure.update()</code>. Так обчислювач тиску може отримати швидкість одразу в усіх потрібних точках з уже зібраних джерел. Тиск відлічують від незбуреного потоку. Позначимо його безрозмірне значення через Π = (p − p∞)/(ρU∞²).</p>
+  <p>За згладжених ядер швидкість неперервна при x′ = 0. Щоб розрізнити поверхні тонкого диска, <code>FacePressure.__init__()</code> будує дві площини вимірювання на відстані δ = Δr/2 від диска. За M = 12 це приблизно 0,02083D.</p>
+  <figure>
+    <svg viewBox="0 0 600 270" role="img" aria-label="Шлях інтегрування від осі перед диском уздовж передньої площини, через кромку й назад до осі за диском">
+      <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#10675f"/></marker></defs>
+      <path d="M28 211H570 M212 79H490" fill="none" stroke="#9baea8" stroke-dasharray="6 5"/>
+      <path d="M335 79V211" stroke="#19383f" stroke-width="9"/>
+      <g stroke="#10675f" stroke-width="3" fill="none" marker-end="url(#arrow)">
+        <path d="M40 211H270"/><path d="M274 211V46"/>
+        <path d="M274 42H393"/><path d="M397 42V208"/>
+      </g>
+      <text x="310" y="24">3 · обхід</text>
+      <text x="53" y="194">1 · уздовж осі</text>
+      <text x="248" y="126" text-anchor="end">2 · передня</text>
+      <text x="420" y="126">4 · задня</text>
+      <text x="335" y="67" text-anchor="middle">R</text>
+      <text x="29" y="239">−8</text><text x="258" y="239">−δ</text>
+      <text x="330" y="239">0</text><text x="386" y="239">+δ</text><text x="562" y="239">x′</text>
+      <text x="321" y="180" transform="rotate(-90 321 180)">диск</text>
+    </svg>
+    <figcaption>Переріз для одного кута φ. Відступи збільшено. Стрілки показують напрям інтегрування для оцінки <code>euler_path_cd</code>. Основна оцінка задає тиск у центрі задньої площини окремо.</figcaption>
+  </figure>
+  <h3>Що вимірюють допоміжні функції</h3>
+  <p><code>_sample(flow)</code> викликає <code>flow(self.points)</code>, розкладає швидкість на uₓ′, uᵣ, uθ і на осі за чотирма сусідніми точками обчислює поперечне перенесення <code>axis_cross</code> = uᵧ′ ∂ᵧ′uₓ′ + u<sub>z</sub>′ ∂<sub>z</sub>′uₓ′. В окремому режимі <code>nphi=None</code> приймається двокомпонентне поле без закрутки.</p>
+  <p>Для часової похідної <code>update()</code> зберігає в <code>_history</code> відхилення від зовнішньої швидкості на кожному шляху. Так рівномірне прискорення потоку під час розгону віднімається.</p>
+  <div class="eq">a = [(u − U′)<sub>тепер</sub> − (u − U′)<sub>раніше</sub>] / (τ − τ<sub>попер</sub>)</div>
+  <p>Перший виклик задає a = 0. Повторний виклик у той самий момент повертає <code>_last</code>. <code>_primitive(values, coordinates)</code> додає площі трапецій ½(fᵢ + fᵢ₊₁)(sᵢ₊₁ − sᵢ) і повертає інтеграл у кожній точці, починаючи з нуля.</p>
+  <h3>Від центра до довільного радіуса</h3>
+  <p>В основі розрахунку лежить рівняння Ейлера для градієнта тиску з вилученим прискоренням зовнішнього потоку. Уздовж осі член uₓ′ ∂ₓ′uₓ′ інтегрується як різниця квадратів швидкості. У коді результат має назву <code>front_axis</code>.</p>
+  <div class="eq">Π<sub>перед, 0</sub> = ½[Uₓ′² − uₓ′(−δ, 0)²] − ∫<sub>−8</sub><sup>−δ</sup> (aₓ′ + axis_cross) dx′</div>
+  <p>Для кожної з двох площин <code>radial_change</code> дає зміну Π від осі до r при сталому φ. Радіальне перенесення uᵣ ∂ᵣuᵣ знову дає різницю квадратів.</p>
+  <div class="eq">B(r) = −½[uᵣ(r)² − uᵣ(0)²]<br>
+    − ∫₀ʳ [aᵣ + uₓ′ ∂ₓ′uᵣ + (uθ/r)(∂θuᵣ − uθ)] dr<br>
+    Π<sub>перед</sub>(r) = Π<sub>перед, 0</sub> + B<sub>перед</sub>(r)</div>
+  <p>Для <code>d_ur_dx</code> береться центральна різниця між двома сусідніми площинами. <code>_angular_derivative()</code> множить кожну гармоніку Фур’є на ik. <code>_azimuthal_advection()</code> збирає останній член інтеграла. При r = 0 частку (∂θuᵣ − uθ)/r замінює значення з першого ненульового радіуса.</p>
+  <h3>Чому для задньої поверхні є два результати</h3>
+  <p><strong>Обхід кромки.</strong> На радіусі b = 0,5 + max(2δ, Δr) програма інтегрує вздовж короткого відрізка <code>bridge</code> від −δ до +δ. До різниці кінетичних членів додається внесок часової похідної, радіального та азимутального перенесення. Від точки за кромкою шлях повертається до потрібного радіуса.</p>
+  <div class="eq">Π<sub>зад, шлях</sub>(r) = Π<sub>перед</sub>(b) + bridge_change + B<sub>зад</sub>(r) − B<sub>зад</sub>(b)</div>
+  <p>Інтегральний результат зберігається як <code>euler_path_cd</code>. Якщо <code>wake_head_defect=None</code>, ця оцінка тиску також повертається з функції.</p>
+  <p><strong>Основний розрахунок RimWake.</strong> Метод <code>_load()</code> передає H із <a href="#release">формули випуску</a>. Тоді <code>update()</code> замінює початковий рівень заднього тиску на спільне для секторів значення <code>base</code>. Радіальна зміна зберігається.</p>
+  <div class="eq">base = ½[Uₓ′² − uₓ′(+δ, 0)²] − H + ⟨unsteady⟩<sub>φ</sub><br>
+    Π<sub>зад</sub>(r) = base + B<sub>зад</sub>(r)</div>
+  <p><code>unsteady</code> — сума зі знаком мінус інтегралів часових прискорень уздовж осі, передньої площини, обходу та зворотного шляху за диском. Прохід до осі в останньому інтегралі пояснює різницю <code>acceleration[1]-acceleration[2]</code>. Вибір втрати напору H є припущенням моделі й безпосередньо впливає на опір.</p>
+</section>
+
+<section id="drag">
+  <div class="tag">10 · FacePressure.update() → RimWake._load() → <a href="../wake_metrics.py">dimensional_load()</a></div>
+  <h2>Від карти тиску до ньютонів</h2>
+  <p>Для кільцевої зони з межами a і b тиск беруть на середньому за площею радіусі. Він відрізняється від середини інтервалу, яку використовує <code>DiskPanels</code> для умови непроникності.</p>
+  <div class="eq">Aᵢ = π(b² − a²) &nbsp; · &nbsp; rᵢ = (2/3)(b³ − a³)/(b² − a²)<br>
+    p = ρU∞² Π &nbsp; · &nbsp; Δpᵢ = ⟨p<sub>перед</sub> − p<sub>зад</sub>⟩<sub>φ</sub></div>
+  <p>У <code>FacePressure.update()</code> вираз <code>(pf-pb).mean(axis=1) @ self.areas</code> спочатку усереднює рівні за кутом сектори, потім множить кожен перепад на площу його кільця та додає внески. Зовнішні кільця мають більшу площу. Просте середнє за радіусами дало б завелику вагу центру.</p>
+  <div class="eq">A = πD²/4 &nbsp; · &nbsp; q = ½ρU∞²<br>
+    Fₓ = cos α Σᵢ Δpᵢ Aᵢ &nbsp; · &nbsp; C<sub>D,p</sub> = Fₓ/(qA)<br>
+    Fₓ/(ρU∞²D²) = (π/8) C<sub>D,p</sub> &nbsp; · &nbsp; ⟨Δp⟩<sub>A</sub> = Fₓ/(A cos α)</div>
+  <p>У цих формулах Aᵢ задано в м² для D = 1 м. <code>FacePressure.update()</code> повертає нормальний коефіцієнт. <code>_load()</code> множить його на <code>axial_projection = cos α</code>. Поле <code>force_n</code> містить осьову силу в ньютонах. <code>dimensional_load()</code> перетворює середню безрозмірну силу на одиниці SI. Для C<sub>D,p</sub> береться повна площа диска, для відновлення перепаду з Fₓ — проєкція площі.</p>
+  <h3>Числова перевірка</h3>
+  <p>У <a href="../results/rim3d/summary.json">збереженому розрахунку без нахилу</a> за 20–40 с маємо C<sub>D,p</sub> ≈ 1,133552. За ρ = 1,225 кг/м³ і U∞ = 1 м/с динамічний тиск q = 0,6125 Па. Отже, середній перепад дорівнює 1,133552 × 0,6125 ≈ 0,69430 Па, а сила — 0,69430 × π/4 ≈ 0,54530 Н.</p>
+  <p>У <a href="../results/rim3d_tilt_15/summary.json">прикладі з нахилом 15°</a> Fₓ ≈ 0,61401 Н. Поділивши на (π/4) cos 15° ≈ 0,75864 м², отримуємо 0,80936 Па. Враховувати кут удруге в збереженому <code>cd</code> уже не потрібно.</p>
+  <h3>Як інтерпретувати три коефіцієнти</h3>
+  <p><code>_impulse(p, moment)</code> обчислює осьовий вихровий імпульс у світових координатах. <code>impulse()</code> додає внесок винесених ниток до внесків активних джерел і диска.</p>
+  <div class="eq">Iₓ = I<sub>винесений</sub> + ½ Σₖ (yₖ m<sub>z</sub>,ₖ − zₖ mᵧ,ₖ)<br>
+    C<sub>D,I</sub> = −[Iₓ(τ₂) − Iₓ(τ₁)] / [(τ₂ − τ₁) π/8]</div>
+  <table>
+    <thead><tr><th>Поле summary.json</th><th>Приклад за 20–40 с без нахилу</th></tr></thead>
+    <tbody>
+      <tr><td><code>mean_CD_p</code></td><td>1,134. Основна оцінка за тиском із втратою напору H. У <code>run_rim()</code> поле <code>mean_CD</code> має те саме значення.</td></tr>
+      <tr><td><code>euler_path_CD</code></td><td>−0,068. Інтегрування навколо кромки до заміни заднього тиску.</td></tr>
+      <tr><td><code>impulse_CD</code></td><td>0,608. Зміна імпульсу за інтервал. Значення на початку інтервалу отримують через <code>np.interp</code>.</td></tr>
+    </tbody>
+  </table>
+  <p>Розбіжність показує чутливість результату до способу оцінювання сили. Орієнтир 1,17 використовується лише для порівняння без нахилу. Близькість одного коефіцієнта до цього числа не підтверджує точність локальних тисків.</p>
+</section>
+
+<section id="results">
+  <div class="tag">11 · <a href="../rim_run.py">rim_run.py</a> / <a href="../wake_metrics.py">wake_metrics.py</a> / <a href="../wake_plot.py">wake_plot.py</a></div>
+  <h2>Що потрапляє у файли й на графіки</h2>
+  <p><code>run_rim()</code> веде дві часові шкали. За типових 40/0,1 = 400 кроків програма випускає 400 × 32 = 12 800 вортонів. Початковий стан додає ще один запис навантаження, тож <code>force_t</code> має 401 елемент.</p>
+  <table>
+    <thead><tr><th>Час у wake.npz</th><th>Що індексується цим часом</th></tr></thead>
+    <tbody>
+      <tr><td><code>force_t</code><br>Кожен крок</td><td><code>cd</code>, <code>force</code> (безрозмірна сила), <code>force_n</code> (Н), <code>impulse</code>, <code>shed_head</code>, <code>euler_path_cd</code>, профілі та карти тиску. Карта має осі (час, радіус, сектор).</td></tr>
+      <tr><td><code>t</code><br>Збережені кадри</td><td><code>u</code>, <code>v</code> з осями (кадр, поперечна координата, x), <code>rim_points</code> з осями (кадр, нитка, вузол, xyz), <code>rim_gamma</code>, <code>rim_birth</code> та <code>rim_remeshed</code>.</td></tr>
+    </tbody>
+  </table>
+  <p><code>--frame-stride</code> задає інтервал між кадрами, типово 4 кроки. <code>run_rim()</code> включає також останній кадр і пари кадрів біля початку та середини вікна усереднення. Зміна цього параметра впливає на усереднене поле, тоді як часовий ряд сили зберігається повністю.</p>
+  <p>У кадрах кількість ниток різна. Код доповнює порожні місця координат, циркуляцій і часу появи значенням <code>NaN</code>. Щоб знайти потрібну нитку, порівнюйте <code>rim_birth</code> з часом випуску. Після виходу старих ниток номер рядка змінюється.</p>
+  <h3>Як рахують середні значення</h3>
+  <p><code>pressure_profile()</code> усереднює карту за кутом або приймає готовий профіль і перевіряє його форму та скінченність. <code>window_mean(times, values, start, end)</code> відтинає від кожного часового інтервалу частини поза вікном. На відрізку [l, r], що залишився, значення змінюється лінійно.</p>
+  <div class="eq">⟨f⟩ = Σ (r − l) [f(l) + f(r)] / [2 (end − start)]</div>
+  <p>Середнє кінцевих значень дорівнює значенню лінійної функції в середині відрізка. Тому код обчислює <code>fraction</code> у середині, а <code>np.tensordot</code> додає зважені значення сусідніх станів. Це працює і для одного числа, і для всього поля. Наприклад, для f = 2τ від τ = 0,15 до τ = 0,85 отримаємо 1, навіть коли межі не збігаються з відліками.</p>
+  <h3>Як зі швидкості вимірюють слід</h3>
+  <ul>
+    <li><code>crossing()</code> знаходить нуль лінійної інтерполяції за формулою x₀ − v₀(x₁ − x₀)/(v₁ − v₀).</li>
+    <li><code>measurements()</code> шукає першу від’ємну середню осьову швидкість при 0 &lt; x/D ≤ 0,5. Перший наступний перехід до невід’ємної швидкості дає <code>recirculation_length_D</code>. Це координата замикання від диска. За відсутності початку або кінця зони поле дорівнює <code>null</code>.</li>
+    <li><code>width()</code> шукає перші перетини заданого рівня від осі в обидва боки. На x/D = 1, 2, 3, 4 рівень 0 дає ширину зворотної течії, а (1 + u<sub>центр</sub>)/2 — повну ширину на половині дефіциту. Якщо профіль у центрі вже досяг рівня або бракує одного перетину, результат <code>None</code>.</li>
+  </ul>
+  <p>За нахилу диска слід може зміститися з осі. Тоді <code>null</code> на осі залишає відкритим питання про зворотну течію збоку. Для цього перегляньте поле швидкості. <code>subwindows</code> повторює вимірювання для двох половин вікна, щоб оцінити зміни з часом.</p>
+  <h3>Як прочитати результати</h3>
+  <ul>
+    <li><code>drag.csv</code> містить часовий ряд сили й коефіцієнта. <code>pressure.csv</code> містить середні радіальні профілі, а <code>pressure_map.csv</code> зберігає ще й кут кожного сектора. <code>pressure_figure()</code> будує <a href="../results/rim3d/pressure.png">графік профілів та їх різниці</a>.</li>
+    <li><code>azimuth_figure()</code> вибирає найновішу нитку в першому доступному кадрі від середини вікна. Для вузла <code>j = N//4</code> розгортає кут через <code>np.unwrap</code> до перерозподілу чи виходу. При нахилі координати повертає в систему диска. <a href="../results/rim3d/azimuth.png">Приклад траєкторії</a>.</li>
+    <li><code>mean_figure()</code> поєднує <a href="../results/rim3d/mean_wake.png">середнє поле, ширину сліду й опір</a>. <code>_slice()</code> показує кольором uₓ, а лініями — напрям поля в перерізі. <code>_streamlines()</code> окремо інтегрує лінії по обидва боки прямого диска. При нахилі <code>_slice()</code> маскує область диска.</li>
+    <li><code>animate()</code> читає масиви один раз. Вкладена <code>draw(index)</code> оновлює зображення та інтерполює <code>cd</code> на час кадру. <code>_rim_points()</code> виділяє останній випуск, <code>_filaments()</code> і <code>_particles()</code> обслуговують інші формати архівів. У режимі <code>gif</code> кадри записує <code>PillowWriter</code>.</li>
+  </ul>
+</section>
+
+<section id="check">
+  <div class="tag">12 · Практична перевірка</div>
+  <h2>Відтворіть силу з карти тиску</h2>
+  <p>Після <a href="#start">короткого запуску</a> виконайте цей Python-код з кореня проєкту. Він обчислює осьову силу незалежно від записаного <code>force_n</code> та порівнює два результати на кожному кроці. Для іншого прогону з одним диском змініть шлях до архіву.</p>
+  <pre><code id="check-code">import numpy as np
+from rim_run import window_mean
+
+with np.load("results/guide/wake.npz", allow_pickle=False) as d:
+    jump = d["pressure_front_map_pa"] - d["pressure_back_map_pa"]
+    edges = np.linspace(0, 0.5, jump.shape[1] + 1)
+    areas = np.pi * np.diff(edges**2)
+    tilt = float(d.get("tilt_deg", 0.0))
+    fx = (jump.mean(axis=2) @ areas) * np.cos(np.deg2rad(tilt))
+    cd = fx / (0.6125 * np.pi / 4)
+    np.testing.assert_allclose(fx, d["force_n"], atol=1e-12)
+    np.testing.assert_allclose(cd, d["cd"], atol=1e-12)
+    mean = window_mean(d["force_t"], cd, float(d["t_start"]), float(d["t_end"]))
+    np.testing.assert_allclose(mean, d["cd_mean"], atol=1e-12)
+    print(float(mean))</code></pre>
+  <p>Для наведеного запуску за 1–2 с очікуйте <code>1.498323</code> після округлення. Це середнє за другу половину розгону. Значення <code>1.133552</code> у довгому розрахунку відповідає іншому інтервалу, 20–40 с.</p>
+  <p>У самому <code>RimWake</code> кут має індекс осі 1. В архіві перед радіусом додається вісь часу, тому тут потрібне <code>mean(axis=2)</code>. Перевірка підтверджує узгодженість інтегрування й одиниць вимірювання. Для оцінки самої фізичної моделі окремо порівнюйте <a href="#drag">три способи отримати опір</a>.</p>
+  <h3>Де поставити точки зупину</h3>
+  <table>
+    <thead><tr><th>Місце</th><th>Що перевірити в налагоджувачі</th></tr></thead>
+    <tbody>
+      <tr><td>Кінець <code>advance()</code></td><td>На першому кроці <code>nodes.shape == (1, 32, 3)</code>. Для останньої нитки <code>gamma[-1] == -dt*shed_head</code> і <code>birth[-1] == step*dt</code>.</td></tr>
+      <tr><td>Після <code>wake.advance()</code> у <code>run_rim()</code></td><td><code>wake.flow_disk(wake.disk.targets)[..., 0]</code> дає залишки нормальної швидкості. Максимум у контрольних точках і середньоквадратичне значення між ними перевіряють різні властивості розбиття.</td></tr>
+      <tr><td><code>FacePressure.update()</code></td><td>Порівняйте <code>back</code> перед умовою <code>if wake_head_defect is not None</code> і після неї. Різниця пояснює розходження з <code>euler_path_cd</code>.</td></tr>
+    </tbody>
+  </table>
+  <p>Запустіть <code>python -m unittest -q</code>. У <a href="../test_rim_wake.py">test_rim_wake.py</a> є пряме порівняння із сумою Біо–Савара, перевірки нахилу, симетрії та перерозподілу. <a href="../test_rim_pressure.py">test_rim_pressure.py</a> перевіряє відновлення тиску на полях із відомою відповіддю. <a href="../test_rim_run.py">test_rim_run.py</a> перевіряє межі усереднення та зв’язок між архівом і силою.</p>
+</section>
+
+<section id="tandem">
+  <div class="tag">13 · <a href="../rim_induction.py">TandemPanels</a> / <a href="../rim_wake.py">RimWake</a></div>
+  <h2>Як два диски впливають один на одного</h2>
+  <p>Виклик <code>RimWake(distance=1.0)</code> розташовує другий диск на відстані одного діаметра вздовж світової осі x. Обидва диски мають спільний нахил. У системі диска зміщення другого центра становить (d cos α, 0, d sin α), де d = <code>distance</code>. Вихідна площина тепер розташована при x/D = d + 8.</p>
+  <p><code>TandemPanels._influence()</code> обчислює вплив усіх контурів одного диска на задані контрольні точки. Власний вплив A однаковий для обох дисків. Блоки A₁₂ і A₂₁ описують дію сусіда. <code>solve()</code> одночасно визначає обидва набори інтенсивностей.</p>
+  <div class="eq">A μ₁ + A₁₂ μ₂ = −u<sub>incident,1</sub><br>
+    A₂₁ μ₁ + A μ₂ = −u<sub>incident,2</sub></div>
+  <p>За нахилу центри зміщені також уздовж z′, тому кутові гармоніки можуть взаємодіяти. Конструктор будує псевдообернену матрицю всієї системи розміру 2MN × 2MN. <code>TandemPanels.sources()</code> об’єднує моменти обох дисків, зміщуючи координати другого. Усі вільні нитки рухаються у спільному полі.</p>
+  <ul>
+    <li><code>rims</code> має форму (2, N, 3). На кроці народжуються дві нитки з однаковим <code>birth</code> та окремими H і Γ. Пару <code>(birth, rim_disk)</code> можна використати для ідентифікації. Значення <code>rim_disk</code> дорівнює 1 або 2. <code>convection()</code> обчислює поправку біля кромки відносно центра відповідного диска.</li>
+    <li><code>_enforce_wall(nodes, previous)</code> визначає бік другого диска за походженням і попереднім середнім положенням нитки. Хорди, що проходять повз край, можуть рухатись далі. <code>_record_shift()</code> зберігає кількість корекцій і максимальний зсув.</li>
+    <li>Якщо вісь другого диска перетинає перший, <code>gap_path</code> вмикає короткий шлях у зазорі. Відступ δ обмежено чвертю нормальної відстані між дисками. <code>rear_pressure(z)</code> інтерполює безрозмірний тиск за першим диском за кутом і радіусом. Для другого <code>update()</code> починає інтегрування з <code>axis_start</code> і використовує <code>reference_pressure + 0.5*axis_u[0]**2</code> як початковий напір.</li>
+    <li><code>bound</code>, <code>front_map</code> і <code>back_map</code> мають форму (2, M, N). <code>cd_by_disk</code> та <code>force_n_by_disk</code> містять внески кожного диска. <code>cd</code> та <code>force_n</code> — їхні суми. Сумарний коефіцієнт нормовано на площу одного диска.</li>
+  </ul>
+  <p>Приклад для трьох кроків і восьми вузлів на кожній кромці дає шість ниток. У <a href="../test_tandem.py">test_tandem.py</a> додатково перевіряється нормальна швидкість на двох дисках.</p>
+  <pre><code id="tandem-code">from rim_wake import RimWake
+
+w = RimWake(4, 8, distance=1.0, backend="numpy")
+for _ in range(3):
+    w.advance()
+print(w.nodes.shape)      # (6, 8, 3)
+print(w.rim_disk)         # [1 2 1 2 1 2]
+print(w.cd_by_disk, w.cd)</code></pre>
+</section>
+
+<section id="other">
+  <div class="tag">14 · Для порівняння</div>
+  <h2>Які частини коду працюють окремо</h2>
+  <h3>Стара модель ниток · <a href="../disk_wake.py">disk_wake.py</a></h3>
+  <p>Частину функцій цього файла використовує і 3D-модель, зокрема <code>induction()</code>, <code>redistribute()</code> та <code>wall_clearance()</code>. Класи <code>Config</code>, <code>Disk</code> і <code>Wake</code> утворюють окремий ланцюжок команди <code>legacy-run</code>.</p>
+  <ol>
+    <li><code>Config.__post_init__()</code> перевіряє крок, ядро, розбиття та зазор полігона від кромки. <code>Disk</code> будує матрицю впливу. <code>face_rows()</code> залишає внутрішні рівняння і незалежні різниці на кромці, а <code>moments(mu)</code> перетворює стрибки інтенсивностей на вектори ребер.</li>
+    <li><code>Wake.shed()</code> викликає <code>ring_nodes()</code> і додає мале геометричне збурення до нового контуру за кромкою. <code>free_sources()</code> розміщує джерела в серединах хорд. <code>incident()</code> додає швидкість розгону <code>stream()</code>. Окремі розв’язки для базового поля та одиничної нитки дозволяють знайти Γ із середньої умови на кромці, а потім μ.</li>
+    <li><code>Wake.flow()</code> додає поле диска. <code>rates()</code> отримує від <code>induction(..., edges)</code> швидкості та темп зміни площі. <code>advance()</code> виконує крок середньої точки, узгоджує площі, перерозподіляє вузли, перевіряє <code>enforce_wall()</code> і випускає наступний контур.</li>
+    <li><code>loop_impulse()</code> підсумовує ΓᵢAₓ,ᵢ полігонів. <code>Wake.impulse()</code> включає також диск та винесений імпульс. <code>simulate.run()</code> отримує силу як −ΔIₓ/Δτ на середині інтервалу. <code>step_number()</code> перевіряє кратність моментів часу, <code>integral_mean()</code> усереднює поля методом трапецій. <a href="../test_disk_wake.py">Тести цієї моделі</a>.</li>
+  </ol>
+  <h3>Сіткова модель · <a href="../vortex_mesh.py">vortex_mesh.py</a></h3>
+  <p><code>MeshWake</code> зберігає вектор завихреності ω у комірках. <code>field(t)</code> відновлює швидкість у просторі Фур’є за формулою û = i(k × ω̂)/|k|² для ненульових хвильових чисел. Реакція диска компенсує нормальну швидкість у його комірках. Метод повертає швидкість, завихреність і безрозмірний перепад тиску.</p>
+  <p><code>face_weights()</code> змішує кубічні та лінійні ваги в пропорції 65/35. <code>face_flux()</code> обчислює перенесення через грані. <code>deposit()</code> перевіряє перенесення без розтягування. <code>transport()</code> послідовно оновлює три напрямки за ∂τω = ∇ × (u × ω), вимагає переміщення меншого за ширину комірки й гасить поле на виході. <code>sample_particles()</code> вибирає точки для показу після першого напрямку. Цей клас використано в <a href="../test_vortex_mesh.py">тестах сітки</a>. Попри назву, <code>live_mesh()</code> запускає <code>RimWake</code>.</p>
+  <h3>Контрольне кругове кільце</h3>
+  <p><code>RingKernel.__init__()</code> у <a href="../rim_wake.py">rim_wake.py</a> табулює кутові суми для кругових кілець. <code>influence()</code> інтерполює їх для заданих радіусів, відстаней і ядер та повертає осьовий і радіальний вплив. Цей результат слугує перевіркою прямої 3D-суми для кола. Історичну осесиметричну модель описано <a href="hiw2.html">в окремій статті</a>.</p>
+</section>
+<footer><a href="#top">До початку ↑</a> · <a href="#advance">Один крок</a> · <a href="#trace">Числовий приклад</a> · <a href="#check">Перевірка архіву</a></footer>
+</main>
+</div>
+<script>
+  // Columns from the Python example, rounded to 10 significant digits.
+  // x, y, shed_head, newest gamma, cd, force_n
+  const samples = [
+    [0,0.5,0.00006628730366,-0.000006628730366,0.03908534583,0.01880225478],
+    [5.096075438e-9,0.5007983593,0.001047384256,-0.0001047384256,0.1175397384,0.05654324047],
+    [0.000001137262927,0.502996037,0.00518764969,-0.000518764969,0.1977664278,0.09513680089],
+    [0.00002614045103,0.5072365776,0.01587329489,-0.001587329489,0.2828826617,0.1360825078],
+    [0.0002664514577,0.5140584044,0.0370709756,-0.00370709756,0.3769046392,0.1813123795],
+    [0.001534419106,0.5237468287,0.07250696754,-0.007250696754,0.4835028343,0.2325921208],
+    [0.005689735509,0.5359823193,0.1246032961,-0.01246032961,0.604391246,0.2907462619],
+    [0.0154927258,0.5492987109,0.1933431174,-0.01933431174,0.7376768085,0.3548641315],
+    [0.03403125264,0.5607074278,0.2755908445,-0.02755908445,0.8770604589,0.4219155251],
+    [0.06387767641,0.5657191515,0.3657040704,-0.03657040704,1.013261429,0.48743587],
+    [0.1059061277,0.5592278965,0.4578926908,-0.04578926908,1.138583501,0.5477228516],
+    [0.1575565479,0.5393918311,0.5490747547,-0.05490747547,1.252814071,0.6026741955],
+    [0.2134476195,0.5121252073,0.6388447693,-0.06388447693,1.363036098,0.6556972046],
+    [0.2707301658,0.4842899068,0.7259561976,-0.07259561976,1.473401821,0.7087893392],
+    [0.3296009099,0.4577623548,0.8062796526,-0.08062796526,1.578209304,0.7592076468],
+    [0.3904042549,0.4324279647,0.8739673214,-0.08739673214,1.665301649,0.8011039746],
+    [0.4529575822,0.4079815732,0.9236391753,-0.09236391753,1.722476652,0.8286083742],
+    [0.5167097087,0.3842118528,0.9516464232,-0.09516464232,1.741248749,0.8376388115],
+    [0.5808919304,0.3610105609,0.9561487544,-0.09561487544,1.717122343,0.8260326498],
+    [0.6446161844,0.3383543161,0.9368343531,-0.09368343531,1.648812489,0.793171759]
+  ];
+  const get = id => document.getElementById(id);
+  const coords = samples.map(([x,y]) => [58 + 600*x, 410 - 600*y]);
+  get("path").setAttribute("points", coords.join(" "));
+  function showStep() {
+    const n = Number(get("step").value);
+    const [x, y, head, gamma, cd, force] = samples[n-1];
+    get("which").value = n;
+    get("time").value = "τ = " + (n/10).toFixed(1).replace(".", ",");
+    get("count").textContent = 32*n;
+    get("dot").setAttribute("cx", coords[n-1][0]);
+    get("dot").setAttribute("cy", coords[n-1][1]);
+    get("past").setAttribute("points", coords.slice(0,n).join(" "));
+    const core = Math.sqrt(0.01 + 0.008*(n-1)/10);
+    for (const [id,v] of Object.entries({px:x, py:y, head, gamma, cd, force, core})) {
+      get(id).textContent = v.toLocaleString("uk-UA", {maximumSignificantDigits:7});
+    }
+  }
+  get("step").addEventListener("input", showStep);
+  showStep();
+  const links = [...document.querySelectorAll("nav a")];
+  const chapters = links.map(a => document.querySelector(a.hash));
+  function highlight() {
+    let current = -1;
+    chapters.forEach((section,i) => {
+      if (section.getBoundingClientRect().top < innerHeight * 0.3) current = i;
+    });
+    links.forEach((a,i) => {
+      if (i === current) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+    });
+  }
+  window.addEventListener("scroll", highlight, {passive:true});
+  highlight();
+</script>
+</body>
+</html>

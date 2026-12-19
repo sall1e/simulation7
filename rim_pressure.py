@@ -31,7 +31,7 @@ class FacePressure:
     pressures on other paths. No wake-side ambient pressure is prescribed.
     """
 
-    def __init__(self, resolution, *, trace_offset=None, density=1.225,
+    def __init__(self, resolution, *, trace_offset=None, axis_start=-8., density=1.225,
                  reference_speed=1.0, nphi=None):
         if not isinstance(resolution, Integral) or resolution < 2:
             raise ValueError("resolution must be an integer of at least two")
@@ -56,7 +56,9 @@ class FacePressure:
                                       self.radii, .5, rim_path])
         self.centroids = np.searchsorted(self.radial, self.radii)
         s = np.linspace(1, 0, max(48, 3*resolution)+1)
-        self.axis = -offset-(8-offset)*s*s
+        if not np.isfinite(axis_start) or axis_start >= -offset:
+            raise ValueError("axis_start must be upstream of the front pressure trace")
+        self.axis = -offset+(axis_start+offset)*s*s
         self.bridge = np.linspace(-offset, offset, 9)
 
         # Sample all paths in one batch without additional disk solves.
@@ -130,7 +132,14 @@ class FacePressure:
         angular[0] = angular[1]
         return ut*angular
 
-    def update(self, flow, time, dt, bulk, *, wake_head_defect=None, transverse=(0., 0.)):
+    def rear_pressure(self, z):
+        """Nondimensional pressure along the rear trace at y=0 for a gap path."""
+        angle = np.pi/2 if z >= 0 else -np.pi/2
+        profile = [np.interp(angle, self.phi, row, period=2*np.pi) for row in self._rear]
+        return np.interp(abs(z), self.radial, profile)
+
+    def update(self, flow, time, dt, bulk, *, wake_head_defect=None, transverse=(0., 0.),
+               reference_pressure=None):
         """Return radii, two disturbance pressures [Pa] and integrated Cd.
 
         With nphi, flow(points) returns Cartesian vectors and pressures have
@@ -158,8 +167,10 @@ class FacePressure:
             acceleration = tuple((v-prev)/(time-self._time)
                                  for v, prev in zip(history, self._history))
 
-        front_axis = (.5*(bulk**2-axis_u[-1]**2)
-                      -_primitive(acceleration[0]+axis_cross, self.axis)[-1])
+        # A tandem path can start at the first disk's rear trace, where
+        # neither the pressure nor the speed is the ambient value.
+        head = .5*bulk**2 if reference_pressure is None else reference_pressure+.5*axis_u[0]**2
+        front_axis = head-.5*axis_u[-1]**2-_primitive(acceleration[0]+axis_cross, self.axis)[-1]
         radial_change = []
         for (center, upstream, downstream), a_r in zip(self.faces, acceleration[1:3]):
             d_ur_dx = (ur[downstream]-ur[upstream])/(2*self.spacing)
@@ -182,8 +193,9 @@ class FacePressure:
                         -_primitive(acceleration[1]-acceleration[2], self.radial)[-1]
                         -_primitive(acceleration[3], self.bridge)[-1])
             rear_axis_speed = ux[self.faces[1][0]][0]
-            base = .5*(bulk**2-rear_axis_speed**2)-wake_head_defect+unsteady.mean()
+            base = head-.5*rear_axis_speed**2-wake_head_defect+unsteady.mean()
             back = base + radial_change[1]
+        self._rear = back
         scale = self.density*self.reference_speed**2
         pf, pb = front[self.centroids]*scale, back[self.centroids]*scale
         cd = float((pf-pb).mean(axis=1) @ self.areas/(.5*scale*np.pi/4))
