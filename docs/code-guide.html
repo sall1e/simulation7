@@ -228,7 +228,7 @@ for _ in range(20):
   <div class="tag">05 · <a href="../rim_wake.py">rim_wake.py</a> / <a href="../rim_induction.py">rim_induction.py</a> / <a href="../disk_wake.py">disk_wake.py</a></div>
   <h2>Як із координат отримати швидкість</h2>
   <h3>1. Зовнішній потік</h3>
-  <p><code>bulk(t)</code> плавно збільшує поздовжню швидкість до одиниці. <code>stream(t)</code> додає у світовій системі коротке збурення вздовж y з амплітудою a = <code>perturbation</code>. Типово a = 10⁻⁶.</p>
+  <p><code>bulk(t)</code> плавно збільшує поздовжню швидкість до одиниці. <code>stream(t)</code> додає у світовій системі коротке збурення вздовж y з амплітудою a = <code>perturbation</code>. Типово a = 0.</p>
   <div class="eq">Uₓ = sin²[(π/2) min(τ/2, 1)]<br>Uᵧ = a sin²(πτ/2) при 0 &lt; τ &lt; 2, інакше 0 &nbsp; · &nbsp; U<sub>z</sub> = 0</div>
   <p>Після τ = 2 поперечна складова зовнішнього потоку зникає. Вихори й далі можуть створювати поперечну швидкість. Параметр <code>--perturbation 0</code> вимикає початкове збурення.</p>
   <h3>2. Від нитки до джерел</h3>

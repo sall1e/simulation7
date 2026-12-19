@@ -1,0 +1,10 @@
+python simulate.py live --perturbation 0
+
+python simulate.py run --duration 200 --perturbation 0 --output results/rim3d_tau200
+python simulate.py run --duration 200 --perturbation 0 --tilt-deg 15 --output results/rim3d_tilt_15_tau200
+python simulate_pair.py run --duration 200 --perturbation 0 --output results/tandem_tau200
+
+python simulate.py gif results/rim3d_tau200/wake.npz
+python simulate.py gif results/rim3d_tilt_15_tau200/wake.npz
+python simulate_pair.py gif results/tandem_tau200/wake.npz
+

@@ -48,7 +48,8 @@ class RimTests(unittest.TestCase):
         self.assertGreater(np.linalg.norm(particles[0]-expected), .01)
 
     def test_unperturbed_axial_flow_preserves_symmetry(self):
-        wake = RimWake(4, 12, perturbation=0, backend="numpy")
+        wake = RimWake(4, 12, backend="numpy")
+        self.assertEqual(wake.perturbation, 0.)
         for _ in range(5):
             wake.advance()
         np.testing.assert_allclose(np.exp(1j*(wake.theta-wake.phi)), 1., atol=1e-12)

@@ -7,7 +7,7 @@ from rim_pressure import FacePressure
 
 
 # A reproducible seed for azimuthal instability, relative to final U_inf.
-DEFAULT_PERTURBATION = 1.e-6
+DEFAULT_PERTURBATION = 0.
 
 
 def disk_rotation(tilt_deg):

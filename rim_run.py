@@ -148,8 +148,11 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
     forces, head, front_maps, back_maps = [], [], [], []
     disk_ids, disk_cd, disk_forces = [], [], []
     max_residual = 0.
-    # Independent equal-area probes between collocation rays and radii.
+    # check_r gives one radius per equal-area ring. Since enclosed area grows
+    # as r², the square root converts each midpoint area fraction to a radius fraction.
     check_r = .5*np.sqrt((np.arange(2*resolution)+.5)/(2*resolution))
+    # probes holds (x, y, z) points at each radius, offset by half a sector
+    # to check normal velocity between the rays used by the disk solver.
     probes = check_r[:, None, None]*wake.disk.radial(wake.phi+np.pi/nphi)
     probes = probes+wake.centers[:, None, None, :]
     normal_mse = []
