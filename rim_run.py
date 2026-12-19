@@ -64,7 +64,7 @@ def pressure_figure(radius, front, back, start, end, output):
 
 
 def azimuth_figure(data, output):
-    """Follow the same material point until its first remesh or export."""
+    """Follow one vorton from its release until it leaves the domain."""
     import matplotlib.pyplot as plt
 
     times = data["t"]
@@ -72,30 +72,28 @@ def azimuth_figure(data, output):
     start = max(1, np.searchsorted(times, middle))
     birth = data["rim_birth"]
     released = np.nanmax(birth[start])
-    selected = (birth == released) & ~data["rim_remeshed"]
+    selected = birth == released
     if "rim_disk" in data:
         selected &= data["rim_disk"] == 1
-    frame, row = np.where(selected)
+    j = len(data["pressure_phi_rad"])//4
+    frame, row = np.where(selected & (data["rim_index"] == j))
     if len(frame) < 2:
         return
-    lines = data["rim_points"][frame, row].astype(float)
-    tilt_deg = float(data.get("tilt_deg", 0.))
-    if tilt_deg:
-        lines = lines @ disk_rotation(tilt_deg)
-    j = lines.shape[1]//4
-    track = lines[:, j]
+    rotation = disk_rotation(float(data["tilt_deg"]))
+    track = data["rim_points"][frame, row] @ rotation
     angle = np.degrees(np.unwrap(np.arctan2(track[:, 2], track[:, 1])))
     fig, (cross, history) = plt.subplots(1, 2, figsize=(10, 4.5),
                                          gridspec_kw={"width_ratios": (1, 1.4)}, layout="constrained")
     fig.suptitle(f"Вортон j = {j}   ·   випуск на {released:g} с   ·   "
                  f"кут від {angle[0]:.1f}° до {angle[-1]:.1f}°", fontsize=15, weight="bold")
     for k, color in ((0, "#778993"), (-1, "#116965")):
-        y, z = np.vstack((lines[k], lines[k, 0]))[:, 1:].T
-        cross.plot(y, z, "o-", ms=3, lw=1, color=color, label=f"{times[frame[k]]:g} с")
-        cross.plot([0, y[j]], [0, z[j]], "--", color=color, lw=1.2)
-        cross.scatter(y[j], z[j], color="#b54a21", s=50, zorder=3)
-    cross.set(title="Проєкція нитки на площину диска", xlabel="y/D",
-              ylabel="z′/D" if tilt_deg else "z/D", aspect="equal")
+        peers = data["rim_points"][frame[k], selected[frame[k]]] @ rotation
+        cross.scatter(*peers[:, 1:].T, s=10, color=color, label=f"{times[frame[k]]:g} с")
+        y, z = track[k, 1:]
+        cross.plot([0, y], [0, z], "--", color=color, lw=1.2)
+        cross.scatter(y, z, color="#b54a21", s=50, zorder=3)
+    cross.set(title="Проєкція вортонів на площину диска", xlabel="y/D",
+              ylabel="z′/D" if data["tilt_deg"] else "z/D", aspect="equal")
     cross.legend(frameon=False, ncol=2, loc="upper center", bbox_to_anchor=(.5, -.15))
     history.plot(times[frame], angle, "o-", color="#b54a21", lw=1.6, ms=3)
     if np.ptp(angle) < 1:
@@ -111,7 +109,8 @@ def azimuth_figure(data, output):
 
 
 def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
-            perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None):
+            perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None,
+            stretching=True, bounds=None):
 
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("dt must be finite and positive")
@@ -123,7 +122,8 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
     if stride < 1:
         raise ValueError("frame-stride must be positive")
     wake = RimWake(resolution=resolution, nphi=nphi, dt=dt,
-                   perturbation=perturbation, backend=backend, tilt_deg=tilt_deg, distance=distance)
+                   perturbation=perturbation, backend=backend, tilt_deg=tilt_deg, distance=distance,
+                   stretching=stretching, bounds=bounds)
     tandem = distance is not None
     label = f"Tandem disks, spacing {distance:g} D" if tandem else "3D rim wake"
     print(f"{label}  |  {wake.backend}  |  tilt = {tilt_deg:g} deg  |  "
@@ -143,10 +143,10 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
         index = int(np.searchsorted(times, boundary))
         frames.update((max(0, index - 1), index))
 
-    ux, uy, points, strengths, births, remeshed, frame_times = [], [], [], [], [], [], []
+    ux, uy, points, strengths, births, indices, frame_times = [], [], [], [], [], [], []
     cd, front, back, impulses, path_cd = [], [], [], [], []
     forces, head, front_maps, back_maps = [], [], [], []
-    disk_ids, disk_cd, disk_forces = [], [], []
+    disk_ids, disk_cd, disk_forces, moments = [], [], [], []
     max_residual = 0.
     # check_r gives one radius per equal-area ring. Since enclosed area grows
     # as r², the square root converts each midpoint area fraction to a radius fraction.
@@ -155,7 +155,7 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
     # to check normal velocity between the rays used by the disk solver.
     probes = check_r[:, None, None]*wake.disk.radial(wake.phi+np.pi/nphi)
     probes = probes+wake.centers[:, None, None, :]
-    normal_mse = []
+    normal_mse, stretch = [], []
     for step, time in enumerate(times):
         if step:
             wake.advance()
@@ -182,11 +182,14 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
             points.append(np.array(wake.particles(), dtype=np.float32))
             strengths.append(np.array(wake.gamma, dtype=float))
             births.append(wake.birth.copy())
-            remeshed.append(wake.remeshed.copy())
+            indices.append(wake.rim_index.copy())
+            moments.append(wake.to_world(wake.moments()).astype(np.float32))
             disk_ids.append(wake.rim_disk.copy())
+            stretch.append(wake.max_stretch_ratio())
             frame_times.append(time)
         if step % max(1, steps // 8) == 0 or step == steps:
-            print(f"tU/D = {time:6.2f}   rings = {len(wake.gamma)}", flush=True)
+            print(f"tU/D = {time:6.2f}   vortons = {len(wake.gamma)}   "
+                  f"max stretch = {wake.max_stretch_ratio():.3g}", flush=True)
 
     frame_times, ux, uy = np.asarray(frame_times), np.asarray(ux), np.asarray(uy)
     cd, front, back = np.asarray(cd), np.asarray(front), np.asarray(back)
@@ -197,29 +200,35 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
     mean_cd = float(window_mean(times, cd, average_from, duration))
     mean_front = window_mean(times, front, average_from, duration)
     mean_back = window_mean(times, back, average_from, duration)
-    max_rings = max(map(len, points))
-    packed = np.full((len(points), max_rings, nphi, 3), np.nan, np.float32)
-    gamma = np.full((len(points), max_rings), np.nan)
-    birth = np.full_like(gamma, np.nan)
-    regridded = np.zeros_like(gamma, dtype=bool)
-    origins = np.zeros_like(gamma, dtype=np.int8)
-    for index, (ring, circulation) in enumerate(zip(points, strengths)):
-        packed[index, :len(ring)] = ring
-        gamma[index, :len(ring)] = circulation
-        birth[index, :len(ring)] = births[index]
-        regridded[index, :len(ring)] = remeshed[index]
-        origins[index, :len(ring)] = disk_ids[index]
+    shape = (len(points), max(map(len, points)))
+    packed = np.full((*shape, 3), np.nan, np.float32)
+    vectors = np.full_like(packed, np.nan)
+    gamma = np.full(shape, np.nan)
+    birth = np.full(shape, np.nan)
+    rim_index = np.full(shape, -1, dtype=np.int32)
+    origins = np.zeros(shape, dtype=np.int8)
+    for i, positions in enumerate(points):
+        count = len(positions)
+        packed[i, :count] = positions
+        vectors[i, :count] = moments[i]
+        gamma[i, :count] = strengths[i]
+        birth[i, :count] = births[i]
+        rim_index[i, :count] = indices[i]
+        origins[i, :count] = disk_ids[i]
 
     mean_force = mean_cd * np.pi / 8
     benchmark = not tilt_deg and not tandem
     load = dimensional_load(mean_force, 1.17 if benchmark else None, wake.axial_projection,
                             disk_count=len(wake.centers))
-    summary = dict(config=dict(model="3D rim shedding", resolution=resolution, nphi=nphi, dt=dt,
+    summary = dict(config=dict(model="3D rim shedding", integrator="RK1", stretching=stretching,
+                               bounds_D=wake.bounds.tolist(),
+                               resolution=resolution, nphi=nphi, dt=dt,
                                perturbation=perturbation, backend=wake.backend, tilt_deg=tilt_deg),
                    section_plane="y=0" if tilt_deg else "z=0",
                    duration=duration, average_from=average_from, frame_stride=stride,
-                   released_particles=steps*nphi*len(wake.centers), remesh_events=wake.remesh_count,
-                   loop_wall_corrections=wake.wall_shifts, max_wall_translation_D=wake.max_wall_shift,
+                   released_particles=steps*nphi*len(wake.centers),
+                   max_sampled_stretch_ratio=max(stretch),
+                   particle_wall_corrections=wake.wall_shifts, max_wall_translation_D=wake.max_wall_shift,
                    max_collocation_residual=max_residual,
                    off_collocation_rms_u_normal=float(np.sqrt(
                        window_mean(frame_times, normal_mse, average_from, duration))),
@@ -247,8 +256,9 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
             mean_CD_p=float(window_mean(times, cd, left, right)), **measurements(x-origin, y, field)))
     profiles = np.array([np.interp(station_x, x-origin, row) for row in mean_u])
     data = dict(x=x, y=y, u=ux, v=uy, mean_u=mean_u, mean_v=mean_v, t=frame_times,
-                rim_points=packed, rim_gamma=gamma, rim_birth=birth, t_start=average_from, t_end=duration,
-                rim_remeshed=regridded, tilt_deg=tilt_deg,
+                bounds_D=wake.bounds, rim_points=packed, rim_gamma=gamma, rim_birth=birth, t_start=average_from, t_end=duration,
+                rim_index=rim_index, rim_moments=vectors, tilt_deg=tilt_deg,
+                max_stretch_ratio=np.asarray(stretch),
                 station_y=y, station_x=station_x, station_mean_u=profiles,
                 force_t=times, cd=cd, force=cd * np.pi / 8, cd_mean=mean_cd,
                 force_n=np.asarray(forces), shed_head=np.asarray(head),
@@ -300,6 +310,10 @@ def run_rim(resolution, nphi, dt, duration, average_from, stride, output, *,
     print(f"Mean pressure drag coefficient = {mean_cd:.5f}{comparison}")
     print(f"Disk-average pressure difference = {load['mean_pressure_jump_pa']:.5f} Pa")
     print(f"Mean force = {load['mean_drag_n']:.5f} N")
-    print(f"Centreline closure x/D = {summary['recirculation_length_D']}")
+    for region in summary["reversed_axis_intervals"]:
+        end = region["end_D"]
+        limit = f"{end:.3f}" if end is not None else "beyond section"
+        print(f"Reverse flow x/D = {region['start_D']:.3f} to {limit} "
+              f"({region['samples']} axis samples)")
     print(f"Results written to {output.resolve()}")
     return summary

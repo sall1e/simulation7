@@ -15,18 +15,20 @@ class TandemTests(unittest.TestCase):
     def test_two_rims_share_one_flow_and_satisfy_both_wall_conditions(self):
         for angle, distance in [(0, 1.), (15, 1.35)]:
             with self.subTest(angle=angle):
-                wake = RimWake(4, 8, distance=distance, tilt_deg=angle, backend="numpy")
+                wake = RimWake(4, 8, dt=.1, distance=distance, tilt_deg=angle, backend="numpy")
                 for _ in range(3):
                     wake.advance()
-                rings = wake.particles()
-                self.assertEqual(rings.shape, (6, 8, 3))
-                np.testing.assert_allclose(rings[-2:].mean(axis=1),
+                points = wake.particles()
+                self.assertEqual(points.shape, (48, 3))
+                latest = points[-16:].reshape(2, 8, 3)
+                np.testing.assert_allclose(latest.mean(axis=1),
                                            [[0, 0, 0], [distance, 0, 0]], atol=1e-14)
-                np.testing.assert_allclose(rings[-1] - [distance, 0, 0], rings[-2], atol=1e-14)
-                np.testing.assert_allclose(np.linalg.norm(rings[-2], axis=1), .5)
-                np.testing.assert_allclose(wake.birth, [.1, .1, .2, .2, .3, .3])
-                np.testing.assert_array_equal(wake.rim_disk, [1, 2, 1, 2, 1, 2])
-                np.testing.assert_allclose(wake.gamma[-2:], -.1*wake.shed_head)
+                np.testing.assert_allclose(latest[1] - [distance, 0, 0], latest[0], atol=1e-14)
+                np.testing.assert_allclose(np.linalg.norm(latest[0], axis=1), .5)
+                np.testing.assert_allclose(wake.birth, np.repeat([.1, .2, .3], 16))
+                np.testing.assert_array_equal(wake.rim_disk, np.tile(np.repeat([1, 2], 8), 3))
+                np.testing.assert_allclose(wake.gamma[-16:].reshape(2, 8).mean(axis=1),
+                                           -.1*wake.shed_head)
                 self.assertTrue((wake.gamma < 0).all())
                 normal = np.array([np.cos(np.radians(angle)), 0, -np.sin(np.radians(angle))])
                 self.assertEqual(wake.disk.targets.shape, (2, 4, 8, 3))
@@ -37,33 +39,34 @@ class TandemTests(unittest.TestCase):
         near = RimWake(4, 8, distance=.65, backend="numpy")
         far = RimWake(4, 8, distance=10., backend="numpy")
         for wake in (near, far):
-            for _ in range(4):
+            steps = round(.4/wake.dt)
+            for _ in range(steps):
                 wake.advance()
-            self.assertEqual(len(wake.gamma), 8)
+            self.assertEqual(len(wake.gamma), steps*2*wake.nphi)
             self.assertAlmostEqual(wake.cd, sum(wake.cd_by_disk))
             self.assertAlmostEqual(wake.force_n, sum(wake.force_n_by_disk))
         self.assertTrue((abs(near.cd_by_disk-far.cd_by_disk) > 1e-4).all())
-        self.assertNotAlmostEqual(near.gamma[-2], near.gamma[-1], places=8)
+        self.assertNotAlmostEqual(near.gamma[-9], near.gamma[-1], places=8)
 
     def test_invalid_distance(self):
         for distance in [0, -1, np.inf, np.nan]:
             with self.subTest(distance=distance), self.assertRaisesRegex(ValueError, "distance"):
                 RimWake(distance=distance, backend="numpy")
 
-    def test_second_disk_stops_crossings_but_lets_rings_pass_around_rim(self):
+    def test_second_disk_stops_crossings_but_lets_particles_pass_around_rim(self):
         wake = RimWake(4, 8, distance=1., backend="numpy")
         wake.advance()
         wake.nodes[..., 1:] *= .75
-        wake.nodes[0, :, 0] = .99
+        wake.nodes[:8, 0] = .99
         trial = wake.nodes.copy()
-        trial[0, :, 0] = 1.01
-        trial[1, :, 0] = .98
+        trial[:8, 0] = 1.01
+        trial[8:, 0] = .98
         wake._enforce_wall(trial, wake.nodes)
         np.testing.assert_allclose(trial[..., 0], 1.)
-        trial[0, :, 1:] *= 2
-        trial[0, :, 0] = 1.01
+        trial[:8, 1:] *= 2
+        trial[:8, 0] = 1.01
         wake._enforce_wall(trial, wake.nodes)
-        np.testing.assert_allclose(trial[0, :, 0], 1.01)
+        np.testing.assert_allclose(trial[:8, 0], 1.01)
 
     def test_downstream_pressure_path_starts_behind_first_disk(self):
         for distance in [.08, 1.]:
@@ -73,12 +76,10 @@ class TandemTests(unittest.TestCase):
             self.assertAlmostEqual(second.axis[0]+distance, first.trace_offset)
             self.assertLess(first.trace_offset, second.axis[-1]+distance)
 
-    def test_wrapped_loop_can_occupy_both_sides_of_rear_disk(self):
+    def test_particles_can_occupy_both_sides_of_rear_disk(self):
         wake = RimWake(4, 8, distance=1., backend="numpy")
         wake.advance()
-        # Both crossings of x=1 are outside the physical disk.
-        wake.nodes[0] = [[.8, 0, 0], [.8, .7, 0], [1., .8, 0], [1.2, .7, 0],
-                         [1.2, 0, 0], [1.2, -.7, 0], [1., -.8, 0], [.8, -.7, 0]]
+        wake.nodes[:2] = [[.8, 0, 0], [1.2, 0, 0]]
         trial = wake.nodes.copy()
         wake._enforce_wall(trial, wake.nodes)
         np.testing.assert_allclose(trial, wake.nodes, atol=1e-14)
@@ -94,11 +95,11 @@ class TandemTests(unittest.TestCase):
         # An intense vortex in the gap produces backflow at the rear rim.
         wake = RimWake(4, 8, dt=.01, distance=1., backend="numpy")
         wake.advance()
-        wake.nodes[0, :, 0] = .95
-        wake.nodes[0, :, 1:] *= 1.2
-        wake.gamma[0] = -.25
-        wake.bound = wake.bound_solution(wake.nodes, wake.dt)
-        wake._sources = wake.sources(wake.nodes, wake.bound, wake.dt)
+        wake.nodes[:8, 0] = .95
+        wake.nodes[:8, 1:] *= 1.2
+        wake.gamma[:8] = -.25
+        wake.bound = wake.bound_solution(wake.dt)
+        wake._sources = wake.sources(wake.bound, wake.dt)
         edge = wake.velocity(wake.rims, wake._sources, wake.dt, probe_core=wake.core)
         self.assertLess(edge[1, :, 0].max(), 0.)
         wake.advance()
@@ -108,7 +109,7 @@ class TandemTests(unittest.TestCase):
         command = [sys.executable, str(Path(__file__).resolve().parents[1] / "simulate_pair.py")]
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
-            subprocess.run(command + ["run", "--backend", "numpy", "--resolution", "4",
+            subprocess.run(command + ["run", "--dt", ".1", "--backend", "numpy", "--resolution", "4",
                                       "--nphi", "8", "--duration", ".3", "--frame-stride", "1",
                                       "--output", tmp], check=True)
             summary = json.loads((out/"summary.json").read_text())
@@ -119,8 +120,9 @@ class TandemTests(unittest.TestCase):
             with np.load(out/"wake.npz", allow_pickle=False) as data:
                 np.testing.assert_allclose(data["disk_centers_D"], [[0, 0, 0], [1, 0, 0]])
                 self.assertEqual(data["rim_disk"].shape, data["rim_birth"].shape)
-                np.testing.assert_array_equal(data["rim_disk"][-1], [1, 2, 1, 2, 1, 2])
-                np.testing.assert_allclose(data["rim_gamma"][-1], -.1*data["shed_head"][1:].ravel())
+                np.testing.assert_array_equal(data["rim_disk"][-1], np.tile(np.repeat([1, 2], 8), 3))
+                np.testing.assert_allclose(data["rim_gamma"][-1],
+                                           np.repeat(-.1*data["shed_head"][1:].ravel(), 8))
                 jump = data["pressure_front_map_pa"] - data["pressure_back_map_pa"]
                 self.assertEqual(jump.shape, (4, 2, 4, 8))
                 forces = jump.mean(axis=-1) @ (np.pi*np.diff(np.linspace(0, .5, 5)**2))
@@ -137,16 +139,22 @@ class TandemTests(unittest.TestCase):
             for name in ["wake.gif", "pressure.png", "mean_wake.png", "drag.csv"]:
                 self.assertGreater((out/name).stat().st_size, 0)
 
-    def test_live_view_draws_two_centers_and_both_new_rings(self):
+    def test_live_view_draws_two_centers_and_both_new_releases(self):
         import matplotlib
         matplotlib.use("Agg")
         from wake_plot import live_mesh, plt
         try:
-            live_mesh(4, .2, .1, nphi=8, backend="numpy", distance=1.75, tilt_deg=15.)
+            live_mesh(4, .2, .1, delta_tau=.1, nphi=8, backend="numpy", distance=1.75, tilt_deg=15.,
+                      bounds=(-1, 7, -2, 3, -1, 1))
             wake, section = plt.gcf().axes[:2]
+            labels = [text.get_text() for text in plt.gcf().texts]
+            self.assertTrue(any(label.startswith("τ = 0.200 / 0.2") for label in labels))
+            self.assertTrue(any(label.startswith("Mean since τ = 0.1") for label in labels))
             centers = [line.get_xdata().mean() for line in section.lines]
             np.testing.assert_allclose(centers, [0., 1.75], atol=1e-12)
-            self.assertGreaterEqual(wake.get_xlim()[1], 1.75+4.5)
+            np.testing.assert_allclose([wake.get_xlim(), wake.get_ylim(), wake.get_zlim()],
+                                       [[-1, 7], [-2, 3], [-1, 1]])
+            self.assertFalse(wake.get_autoscale_on())
             self.assertEqual(len(wake.collections[-1].get_offsets()), 16)
         finally:
             plt.close("all")

@@ -9,7 +9,7 @@ from mpl_toolkits.mplot3d import Axes3D
 from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
 import numpy as np
 
-from rim_wake import DEFAULT_PERTURBATION, RimWake, disk_rotation
+from rim_wake import DEFAULT_DT, DEFAULT_PERTURBATION, RimWake, disk_rotation
 from wake_metrics import dimensional_load, width
 
 
@@ -103,7 +103,8 @@ def _key():
     ]
 
 
-def _disk_axes(ax, x, y, tilt_deg, distance=None):
+def _disk_axes(ax, bounds, tilt_deg, distance=None):
+    x, y, z = bounds
     theta = np.linspace(0, 2*np.pi, 129)
     rim = np.column_stack((np.zeros_like(theta), .5*np.cos(theta), .5*np.sin(theta)))
     if tilt_deg:
@@ -115,9 +116,9 @@ def _disk_axes(ax, x, y, tilt_deg, distance=None):
     if distance is not None:
         ax.add_collection3d(Poly3DCollection([rim+[distance, 0, 0]], facecolor="#ddd4f5",
                                              alpha=.8, edgecolor=REAR, linewidth=1., zorder=5))
-    ax.set(xlim=(x[0], x[-1]), ylim=(y[0], y[-1]), zlim=(y[0], y[-1]),
+    ax.set(xlim=(x[0], x[-1]), ylim=(y[0], y[-1]), zlim=(z[0], z[-1]),
            xlabel=r"$x/D$", ylabel=r"$y/D$", zlabel=r"$z/D$")
-    ax.set_box_aspect((np.ptp(x), np.ptp(y), np.ptp(y)), zoom=.94)
+    ax.set_box_aspect((np.ptp(x), np.ptp(y), np.ptp(z)), zoom=.94)
     ax.view_init(elev=20, azim=-115)
     if x[0] < 0:
         ax.quiver(.95*x[0], 0, 0, -.7*x[0], 0, 0, color=INK,
@@ -170,41 +171,31 @@ class WakeAxes3D(Axes3D):
         self.viewLim.intervaly *= max(1./ratio, 1./1.5)
 
 
-def _animation_axes(fig, x, y, tilt_deg, distance=None):
+def _animation_axes(fig, bounds, tilt_deg, distance=None):
     """Give the 3D wake the left two thirds of the animation window."""
     wake = fig.add_axes([.005, .10, .65, .68], axes_class=WakeAxes3D, computed_zorder=False)
-    _disk_axes(wake, x, y, tilt_deg, distance)
+    _disk_axes(wake, bounds, tilt_deg, distance)
+    wake.set_autoscale_on(False)
     section = fig.add_axes([.68, .25, .30, .43])
     _colorbar(fig, fig.add_axes([.71, .115, .24, .014]))
     return wake, section
 
 
-def _rim_points(ax, rings, disk_ids=None):
-    """Display all released vortons at the actual coordinates advanced by the solver."""
-    finite = np.isfinite(rings).all(axis=(1, 2))
-    rings = rings[finite]
-    if not len(rings):
+def _rim_points(ax, points, birth, disk_ids=None):
+    """Highlight the newest vortons from all disks, ignoring archive padding."""
+    finite = np.isfinite(points).all(axis=1)
+    flat = points[finite]
+    if not len(flat):
         return
-    flat = rings.reshape(-1, 3)
-    # A ring can leave the displayed axial section. Keep such rings in the
-    # 3D view and expand in half-diameter increments without resetting rotation.
-    limits = np.array([ax.get_xlim3d(), ax.get_ylim3d(), ax.get_zlim3d()])
-    extended = np.column_stack((np.minimum(limits[:, 0], np.floor(2*flat.min(axis=0))/2),
-                                np.maximum(limits[:, 1], np.ceil(2*flat.max(axis=0))/2)))
-    if np.any(extended != limits):
-        ax.set(xlim=extended[0], ylim=extended[1], zlim=extended[2])
-        ax.set_box_aspect(extended[:, 1]-extended[:, 0], zoom=.94)
-    count = 1 if disk_ids is None else 2
-    older = rings[:-count]
-    if len(older):
-        ids = np.ones(len(older)) if disk_ids is None else disk_ids[finite][:-count]
-        for i, color in enumerate((TEAL, REAR), 1):
-            points = older[ids == i].reshape(-1, 3)
-            if len(points):
-                ax.scatter(*points.T, color=color, s=4, alpha=.62, depthshade=False,
-                           linewidths=0, zorder=3)
-    ax.scatter(*rings[-count:].reshape(-1, 3).T, color="#bf592f", s=12, depthshade=False,
-               linewidths=0, zorder=6 if count == 2 else 4)
+    latest = birth[finite] == birth[finite].max()
+    ids = np.ones(len(flat)) if disk_ids is None else disk_ids[finite]
+    for i, color in enumerate((TEAL, REAR), 1):
+        older = flat[~latest & (ids == i)]
+        if len(older):
+            ax.scatter(*older.T, color=color, s=4, alpha=.62, depthshade=False,
+                       linewidths=0, zorder=3)
+    ax.scatter(*flat[latest].T, color="#bf592f", s=12, depthshade=False,
+               linewidths=0, zorder=6 if disk_ids is not None else 4)
 
 
 def _release_legend(fig, tandem=False):
@@ -218,15 +209,17 @@ def _release_legend(fig, tandem=False):
 
 
 def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32, *,
-              perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None):
+              perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None,
+              stretching=True, bounds=None):
     """Advance each physical rim-release step and display the native vortex positions."""
-    dt = .1 if delta_tau is None else delta_tau
+    dt = DEFAULT_DT if delta_tau is None else delta_tau
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("--delta-tau must be finite and positive")
     if not np.isfinite(duration) or not 0 <= average_from < duration:
         raise ValueError("require finite 0 <= average-from < duration")
     wake = RimWake(resolution=resolution, nphi=nphi, dt=dt,
-                   perturbation=perturbation, backend=backend, tilt_deg=tilt_deg, distance=distance)
+                   perturbation=perturbation, backend=backend, tilt_deg=tilt_deg, distance=distance,
+                   stretching=stretching, bounds=bounds)
     tandem = distance is not None
     steps = round(duration/wake.dt)
     if steps*wake.dt <= average_from:
@@ -241,14 +234,14 @@ def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32, *,
              fontsize=19, fontweight="bold", color=INK)
     clock = fig.text(.96, .94, "", ha="right", fontsize=12)
     current = fig.text(.045, .872, "", fontsize=12)
-    running = fig.text(.045, .822, f"Mean begins at {average_from:g} s", fontsize=12)
+    running = fig.text(.045, .822, f"Mean begins at τ = {average_from:g}", fontsize=12)
     physical = dimensional_load(0., 1.17)
     pressure_scale = physical["dynamic_pressure_pa"]/(wake.axial_projection*len(wake.centers))
     if not tilt_deg and not tandem:
         fig.text(.96, .872, f"Benchmark  1.17     Equivalent Δp = {1.17*pressure_scale:.3f} Pa", ha="right")
     section = "y = 0" if tilt_deg else "z = 0"
     fig.text(.68, .766, f"Instantaneous streamlines  ·  {section}", fontsize=11, fontweight="bold")
-    ax3, plane = _animation_axes(fig, x, y, tilt_deg, distance)
+    ax3, plane = _animation_axes(fig, wake.bounds, tilt_deg, distance)
     static_collections = len(ax3.collections)
     _release_legend(fig, tandem)
     fig.legend(handles=_key(), loc="lower left", bbox_to_anchor=(.68, .695),
@@ -272,10 +265,10 @@ def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32, *,
             start_cd = cd + (last_cd-cd)*weight/wake.dt
             integral += .5*(start_cd+cd)*weight
             mean = integral/(t-average_from)
-            running.set_text(f"Mean since {average_from:g} s     "
+            running.set_text(f"Mean since τ = {average_from:g}     "
                              f"$C_{{D,p}}$ = {mean:.3f}     Δp = {pressure_scale*mean:.3f} Pa")
         last_cd = cd
-        clock.set_text(f"Simulated time  {t:.3f} / {steps*wake.dt:g} s    ·    Δτ = {wake.dt:g}")
+        clock.set_text(f"τ = {t:.3f} / {steps*wake.dt:g}    ·    Δτ = {wake.dt:g}")
         current.set_text(f"Pressure drag  $C_{{D,p}}$ = {cd:.3f}     "
                          f"Disk-average front − back  {pressure_scale*cd:.3f} Pa")
         if tandem:
@@ -284,7 +277,7 @@ def live_mesh(resolution, duration, average_from, delta_tau=None, nphi=32, *,
                              f"Downstream {second:.3f}     Total force {wake.force_n:.3f} N")
         for artist in ax3.collections[static_collections:]:
             artist.remove()
-        _rim_points(ax3, wake.particles(), wake.rim_disk if tandem else None)
+        _rim_points(ax3, wake.particles(), wake.birth, wake.rim_disk if tandem else None)
         plane.clear()
         ux, uy = wake.flow_plane(x, y)
         _slice(plane, x, y, ux, uy, tilt_deg, distance)
@@ -337,6 +330,16 @@ def animate(data, output=None):
             heading = "Vortons by disk of origin"
             disk_ids = data["rim_disk"]
             disk_drag = data["cd_by_disk"]
+        if positions.ndim == 4:
+            # Older archives store whole releases in chronological order.
+            count = positions.shape[2]
+            order = np.repeat(np.arange(positions.shape[1])//(2 if tandem else 1), count)
+            positions = positions.reshape(len(times), -1, 3)
+            births = np.broadcast_to(order, positions.shape[:2])
+            if tandem:
+                disk_ids = np.repeat(disk_ids, count, axis=1)
+        else:
+            births = data["rim_birth"]
         _release_legend(fig, tandem)
     elif particle_mesh:
         positions, strengths = data["vorton_points"], data["vorton_strength"]
@@ -357,7 +360,13 @@ def animate(data, output=None):
     section = "y = 0" if tilt_deg else "z = 0"
     fig.text(.68, .811, f"Instantaneous streamlines  ·  {section}",
              fontsize=12, fontweight="bold")
-    ax3, plane = _animation_axes(fig, x, y, tilt_deg, distance)
+    view = data.get("bounds_D", bounds.T)
+    if rim_wake and "bounds_D" not in data:
+        # Fit older archives once, including particles outside the velocity slice.
+        view = bounds.T.copy()
+        view[:, 0] = np.fmin(view[:, 0], np.nanmin(positions, axis=(0, 1)))
+        view[:, 1] = np.fmax(view[:, 1], np.nanmax(positions, axis=(0, 1)))
+    ax3, plane = _animation_axes(fig, view, tilt_deg, distance)
     static_collections = len(ax3.collections)
     fig.legend(handles=_key(), loc="lower left", bbox_to_anchor=(.68, .737),
                frameon=False, ncol=2, fontsize=9)
@@ -367,7 +376,7 @@ def animate(data, output=None):
             artist.remove()
         plane.clear()
         if rim_wake:
-            _rim_points(ax3, positions[index], disk_ids[index] if tandem else None)
+            _rim_points(ax3, positions[index], births[index], disk_ids[index] if tandem else None)
         elif particle_mesh:
             _particles(ax3, positions[index], strengths[index], bounds, scale)
         else:

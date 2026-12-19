@@ -43,6 +43,24 @@ def width(y, profile, level):
     return ends[1] - ends[0]
 
 
+def reversed_intervals(x, axis):
+    """All downstream intervals of negative mean axial velocity on the axis."""
+    negative = (x > 0) & (axis < 0)
+    starts = np.flatnonzero(negative & ~np.r_[False, negative[:-1]])
+    stops = np.flatnonzero(negative & ~np.r_[negative[1:], False])
+    intervals = []
+    for first, last in zip(starts, stops):
+        if first and axis[first-1] >= 0:
+            left = max(0., crossing(x[first-1], x[first], axis[first-1], axis[first]))
+        else:
+            left = 0.
+        right = None
+        if last+1 < len(axis):
+            right = crossing(x[last], x[last+1], axis[last], axis[last+1])
+        intervals.append(dict(start_D=left, end_D=right, samples=int(last-first+1)))
+    return intervals
+
+
 def measurements(x, y, u):
     axis = u[len(y)//2]
     # Select the first reversed interval close to the disk. Ignore later
@@ -68,4 +86,4 @@ def measurements(x, y, u):
             "half_deficit_full_width_D": width(y, profile, (1+uc)/2),
         }
     return {"first_reversed_axis_sample_D": start, "recirculation_length_D": end,
-            "stations": stations}
+            "reversed_axis_intervals": reversed_intervals(x, axis), "stations": stations}

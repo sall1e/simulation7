@@ -1,10 +1,11 @@
-"""Deformable 3D rim-vorton wake (D=U_inf=1)."""
+"""Independent 3D rim vortons (D=U_inf=1)."""
 import numpy as np
 
-from disk_wake import area_vectors, disk_chords, match_area, redistribute, wall_clearance
 from rim_induction import DiskPanels, TandemPanels, select_velocity
 from rim_pressure import FacePressure
 
+
+DEFAULT_DT = .05
 
 # A reproducible seed for azimuthal instability, relative to final U_inf.
 DEFAULT_PERTURBATION = 0.
@@ -47,10 +48,11 @@ class RingKernel:
 
 
 class RimWake:
-    """Release one material vortex line per disk per step into a common flow."""
+    """Release nphi independent vortons per disk per step into a common flow."""
 
-    def __init__(self, resolution=12, nphi=32, dt=.1, *,
-                 perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None):
+    def __init__(self, resolution=12, nphi=32, dt=DEFAULT_DT, *,
+                 perturbation=DEFAULT_PERTURBATION, backend="auto", tilt_deg=0., distance=None,
+                 stretching=True, bounds=None):
         if (not isinstance(resolution, (int, np.integer)) or not isinstance(nphi, (int, np.integer))
                 or resolution < 4 or nphi < 8):
             raise ValueError("use at least 4 radial panels and 8 vortons around the rim")
@@ -71,27 +73,39 @@ class RimWake:
         self.backend, self.induce = select_velocity(backend)
         self.phi = 2*np.pi*np.arange(nphi)/nphi
         self.rim = .5*DiskPanels.radial(self.phi)
+        # Tangent times the arc length represented by one release site.
+        self.rim_dl = np.cross([1., 0., 0.], self.rim)*(2*np.pi/nphi)
         self.distance = distance
         self.centers = np.zeros((1, 3))
-        self.outlet = 8.
+        # Fixed world-frame limits, shared by the solver and the 3-D view.
+        if bounds is None:
+            bounds = (-.75, (distance or 0.)+8., -2., 2., -2., 2.)
+        self.bounds = np.array(bounds, dtype=float).reshape(3, 2)
+        lo, hi = self.bounds.T
+        if not np.isfinite(self.bounds).all() or np.any(lo >= hi):
+            raise ValueError("bounds must be finite, with each minimum below its maximum")
+        radius = .5*np.linalg.norm(self.rotation[:, 1:], axis=1)
+        if np.any(lo > -radius) or np.any(hi < radius+[distance or 0., 0., 0.]):
+            raise ValueError("bounds must contain all disk rims")
+        self.outlet = hi[0]
         if distance is None:
             self.disk = DiskPanels(resolution, self.phi)
         else:
             # Keep the centers on the world x-axis even when both disks tilt.
             self.centers = self.to_disk(np.array([[0., 0., 0.], [distance, 0., 0.]]))
-            self.outlet += distance
             self.disk = TandemPanels(resolution, self.phi, self.centers[1])
         self.rims = self.rim + self.centers[:, None]
         self.collocation = self.disk.collocation
         self.core = .1
-        self.nodes = np.empty((0, nphi, 3))
+        self.stretching = stretching
+        self.nodes = np.empty((0, 3))
+        self.dl = np.empty((0, 3))
+        self.rim_index = np.empty(0, dtype=int)
         self.gamma = np.empty(0)
         self.birth = np.empty(0)
         self.rim_disk = np.empty(0, dtype=np.int8)
         self.shed_head = 0. if distance is None else np.zeros(2)
         self.exported_impulse = 0.
-        self.remesh_count = 0
-        self.remeshed = np.empty(0, dtype=bool)
         self.wall_shifts = 0
         self.max_wall_shift = 0.
         # If the second pressure axis would pierce the first disk, start it
@@ -105,7 +119,7 @@ class RimWake:
                                                axis_start=start))
         self.pressure = self.pressures[0]
         self.bound = np.zeros(self.disk.targets.shape[:-1])
-        self._sources = self.sources(self.nodes, self.bound, 0.)
+        self._sources = self.sources(self.bound, 0.)
         self._load()
 
     @staticmethod
@@ -132,95 +146,49 @@ class RimWake:
     def particles(self):
         return self.to_world(self.nodes.copy())
 
-    def moments(self, nodes):
-        # Centered material derivative includes both tilting and stretching.
-        # Normalize the stencil to exactly integrate a circular release's
-        # tangent times arc length. The sum on each closed line is zero.
-        delta = (np.roll(nodes, -1, axis=1)-np.roll(nodes, 1, axis=1))/2
-        return delta*(self.gamma[:, None, None]/np.sinc(2/self.nphi))
+    def moments(self):
+        # Circulation stays fixed while the independent material vector evolves.
+        return self.gamma[:, None]*self.dl
+
+    def max_stretch_ratio(self):
+        """Largest active material length relative to its value at release."""
+        return float(np.linalg.norm(self.dl, axis=1).max(initial=0.)/(np.pi/self.nphi))
 
     def cores(self, t):
         return np.sqrt(self.core**2 + 4*.002*np.maximum(0., t-self.birth))
 
-    def free_sources(self, nodes, t):
-        # Composite trapezoid on stretched edges only. Interior quadrature
-        # points are temporary, carry no independent circulation and exactly
-        # preserve both the integrated tangent and impulse of each chord.
-        core = self.cores(t)
-        delta = np.roll(nodes, -1, axis=1)-nodes
-        length = np.linalg.norm(delta, axis=-1)
-        parts = np.maximum(1, np.ceil(length/(1.5*core[:, None])).astype(int))
-        dl = delta/parts[..., None]
-        weights = dl*(self.gamma[:, None, None]/np.sinc(2/self.nphi))
-        moments = .5*(weights+np.roll(weights, 1, axis=1))
-        p, m, c = nodes.reshape(-1, 3), moments.reshape(-1, 3), np.repeat(core, self.nphi)
-        row, edge = np.where(parts > 1)
-        if len(row):
-            counts = parts[row, edge]-1
-            starts = np.cumsum(counts)-counts
-            offset = np.arange(counts.sum())-np.repeat(starts, counts)+1
-            i, j = np.repeat(row, counts), np.repeat(edge, counts)
-            interior = nodes[i, j]+offset[:, None]*dl[i, j]
-            p = np.concatenate((p, interior))
-            m = np.concatenate((m, weights[i, j]))
-            c = np.concatenate((c, core[i]))
-        return p, m, c
+    def free_sources(self, t):
+        return self.nodes, self.moments(), self.cores(t)
 
-    def _remesh(self, t):
-        # Reparameterize only under-resolved, nonuniform lines. The area
-        # correction preserves the three components of vortex impulse.
-        length = np.linalg.norm(self.nodes-np.roll(self.nodes, 1, axis=1), axis=-1)
-        longest = length.max(axis=1)
-        refine = (longest > self.cores(t)) & (longest > 1.25*length.mean(axis=1))
-        if refine.any():
-            old = self.nodes[refine]
-            self.nodes[refine] = match_area(redistribute(old), area_vectors(old))
-            self.remeshed[refine] = True
-            self.remesh_count += int(refine.sum())
+    def _enforce_wall(self, nodes, previous):
+        # Check the intersection of each Euler trajectory with the disk.
+        # A particle starting on a face can leave on its shedding side.
+        for number, center in enumerate(self.centers, 1):
+            before = previous[:, 0]-center[0]
+            after = nodes[:, 0]-center[0]
+            upstream = before < 0
+            if number == 2:
+                upstream |= (before == 0) & ((self.rim_disk == 1) | (self.gamma > 0))
+            crossing = np.flatnonzero(np.where(upstream, after > 0, after < 0))
+            if not len(crossing):
+                continue
+            fraction = before[crossing]/(before[crossing]-after[crossing])
+            start = previous[crossing, 1:]
+            yz = start + fraction[:, None]*(nodes[crossing, 1:]-start)
+            hit = crossing[np.linalg.norm(yz-center[1:], axis=1) < .5]
+            if len(hit):
+                self.wall_shifts += len(hit)
+                self.max_wall_shift = max(self.max_wall_shift, float(abs(after[hit]).max()))
+                nodes[hit, 0] = center[0]
 
-    def _enforce_wall(self, nodes, previous=None):
-        # A finite step can cross the slip boundary between collocation
-        # points. Translate only intersecting lines, preserving vector area.
-        if self.distance is None or not len(nodes):
-            if np.any(nodes[..., 0] < 0):
-                self._record_shift(wall_clearance(nodes, 0.))
-            return
-        # A deformed loop may wrap around the second rim. Determine the
-        # incident side per clipped chord, then choose the smallest rigid
-        # translation that keeps all chords on their respective sides.
-        center = self.centers[1]
-        xmin, xmax, fraction = disk_chords(nodes-center)
-        prior = (nodes if previous is None else previous)[..., 0]-center[0]
-        before = prior + fraction*(np.roll(prior, -1, axis=1)-prior)
-        upstream = before < 0
-        on_face = (self.rim_disk == 1) | (self.gamma > 0)
-        upstream |= (before == 0) & on_face[:, None]
-        first_limit = -disk_chords(nodes)[0].min(axis=1)
-        lower = np.maximum(first_limit, np.where(upstream, -np.inf, -xmin).max(axis=1))
-        upper = np.where(upstream, -xmax, np.inf).min(axis=1)
-        shift = np.clip(0., lower, upper)
-        # If deformation closes a gap between chords, find the closest
-        # feasible translation among the endpoints of the blocked intervals.
-        for i in np.flatnonzero(lower > upper):
-            candidates = np.r_[0., first_limit[i], -xmin[i], -xmax[i]]
-            cross = ((candidates[:, None] > -xmax[i]) & (candidates[:, None] < -xmin[i]))
-            valid = candidates[(candidates >= first_limit[i]) & ~cross.any(axis=1)]
-            shift[i] = valid[np.argmin(abs(valid))]
-        nodes[..., 0] += shift[:, None]
-        self._record_shift(abs(shift))
-
-    def _record_shift(self, shift):
-        self.wall_shifts += int(np.count_nonzero(shift))
-        self.max_wall_shift = max(self.max_wall_shift, float(shift.max()))
-
-    def sources(self, nodes, bound, t):
-        positions, moment, core = self.free_sources(nodes, t)
+    def sources(self, bound, t):
+        positions, moment, core = self.free_sources(t)
         disk, weights = self.disk.sources(bound)
         return (np.concatenate((positions, disk)), np.concatenate((moment, weights)),
                 np.concatenate((core, np.full(len(disk), self.disk.core))))
 
-    def bound_solution(self, nodes, t):
-        incident = self.velocity(self.disk.targets, self.free_sources(nodes, t), t)
+    def bound_solution(self, t):
+        incident = self.velocity(self.disk.targets, self.free_sources(t), t)
         return self.disk.solve(incident[..., 0])
 
     def velocity(self, points, sources, t, probe_core=0.):
@@ -260,16 +228,20 @@ class RimWake:
             return u[..., 0], u[..., 2]
         return self.flow(*np.meshgrid(x, y))
 
-    def convection(self, nodes, sources, t):
+    def convection(self, nodes, sources, t, directions=None):
+        """Particle velocities and optionally their derivatives along material vectors."""
         if not len(nodes):
-            return nodes.copy()
+            return nodes.copy() if directions is None else (nodes.copy(), directions.copy())
         # The separating layer leaves tangentially to the front face within
         # one core of the rim. Keep its actual circumferential velocity.
         front = self.rims.copy()
         front[..., 0] -= self.core*np.where(np.atleast_1d(self.shed_head) < 0, -1., 1.)[:, None]
-        points = np.concatenate((nodes, front))
-        velocity = self.velocity(points, sources, t)
-        u, probe = velocity[:len(nodes)], velocity[len(nodes):]
+        probe = self.velocity(front, sources, t)
+        if directions is None:
+            u = self.velocity(nodes, sources, t)
+        else:
+            u, du = self.induce(nodes, *sources, directions=directions)
+            u += self.to_disk(self.stream(t))
         probe_r = (probe*2*self.rim).sum(axis=-1)
         speed = .5*np.hypot(probe[..., 0], probe_r)
         # Each separating layer uses the velocity at its own rim.
@@ -282,10 +254,30 @@ class RimWake:
             edge = np.exp(-(x*x+(r-.5)**2)/self.core**2)
             outward = np.interp(angle, self.phi, speed[number-1], period=2*np.pi)
             local = u[rows]
-            local[..., 0] *= 1-edge
-            local += (edge*(outward-(local*radial).sum(axis=-1)))[..., None]*radial
+            correction = outward-(local*radial).sum(axis=1)
+            if directions is not None:
+                # Differentiate the same rim correction used for advection.
+                # The probe speeds stay fixed when varying a target position.
+                v = directions[rows]
+                dr = (v*radial).sum(axis=1)
+                tangent = np.cross([1., 0., 0.], radial)
+                dphi = np.divide((v*tangent).sum(axis=1), r, out=np.zeros_like(r), where=r > 0)
+                d_radial = dphi[:, None]*tangent
+                d_edge = -2*edge*(x*v[:, 0]+(r-.5)*dr)/self.core**2
+                # Symmetric slope at the knots of the periodic linear interpolant.
+                h = 1.e-6
+                slope = (np.interp(angle+h, self.phi, speed[number-1], period=2*np.pi)
+                         - np.interp(angle-h, self.phi, speed[number-1], period=2*np.pi))/(2*h)
+                grad = du[rows]
+                d_corr = slope*dphi-(grad*radial + local*d_radial).sum(axis=1)
+                grad[:, 0] = (1-edge)*grad[:, 0]-d_edge*local[:, 0]
+                grad += (d_edge*correction+edge*d_corr)[:, None]*radial
+                grad += (edge*correction)[:, None]*d_radial
+                du[rows] = grad
+            local[:, 0] *= 1-edge
+            local += (edge*correction)[:, None]*radial
             u[rows] = local
-        return u
+        return u if directions is None else (u, du)
 
     @staticmethod
     def _impulse(p, moment):
@@ -316,64 +308,58 @@ class RimWake:
         self.pressure_front = self.front_map.mean(axis=-1)
         self.pressure_back = self.back_map.mean(axis=-1)
 
-    def _clip_outlet(self):
-        if self.tilt_deg:
-            x = self.nodes @ self.rotation[0]
-            self.nodes -= np.maximum(x-self.outlet, 0.)[..., None]*self.rotation[0]
-        else:
-            np.minimum(self.nodes[..., 0], self.outlet, out=self.nodes[..., 0])
-
     def advance(self):
         t, dt = self.step*self.dt, self.dt
-        # Explicit midpoint, including a new disk solve with the deformed
-        # material tangents at the intermediate stage.
-        mid = self.nodes + .5*dt*self.convection(self.nodes, self._sources, t)
-        self._enforce_wall(mid, self.nodes)
-        tm = t+.5*dt
-        sources = self.sources(mid, self.bound_solution(mid, tm), tm)
-        self.nodes += dt*self.convection(mid, sources, tm)
-        if not np.isfinite(self.nodes).all():
+        # Forward Euler (RK1) uses the flow at the start of the step.
+        if self.stretching:
+            velocity, rate = self.convection(self.nodes, self._sources, t, self.dl)
+            dl = self.dl + dt*rate
+            if not np.isfinite(dl).all():
+                raise FloatingPointError("nonfinite vorton moment, reduce --dt")
+        else:
+            velocity = self.convection(self.nodes, self._sources, t)
+            dl = self.dl
+        nodes = self.nodes + dt*velocity
+        if not np.isfinite(nodes).all():
             raise FloatingPointError("nonfinite particle position, reduce --dt")
-        self._enforce_wall(self.nodes, mid)
+        self._enforce_wall(nodes, self.nodes)
+        self.nodes, self.dl = nodes, dl
         self.step += 1
         t = self.step*dt
-        # get coordinated, based if disk is tilted
-        x = self.nodes @ self.rotation[0] if self.tilt_deg else self.nodes[..., 0]
-        # check if vorton is leaving simulation
-        leaving = x.min(axis=1) >= self.outlet
+
+        world = self.to_world(self.nodes)
+        lo, hi = self.bounds.T
+        leaving = np.any((world < lo) | (world > hi), axis=1)
         if leaving.any():
             self.exported_impulse += self._impulse(
-                self.to_world(self.nodes[leaving]), self.to_world(self.moments(self.nodes)[leaving]))
-            self.nodes = self.nodes[~leaving]
-            self.gamma, self.birth = self.gamma[~leaving], self.birth[~leaving]
-            self.remeshed = self.remeshed[~leaving]
-            self.rim_disk = self.rim_disk[~leaving]
-        # Close partially exported lines at the outlet. Projection along x
-        # preserves axial impulse and avoids arbitrarily long trailing edges.
-        self._clip_outlet()
-        self._remesh(t)
-        self._enforce_wall(self.nodes)
-        self._clip_outlet()
+                world[leaving], self.to_world(self.moments()[leaving]))
+            keep = ~leaving
+            self.nodes = self.nodes[keep]
+            self.dl = self.dl[keep]
+            self.gamma = self.gamma[keep]
+            self.birth = self.birth[keep]
+            self.rim_disk = self.rim_disk[keep]
+            self.rim_index = self.rim_index[keep]
 
-        # One circulation per closed line. Average the local vorticity flux,
-        # excluding velocity parallel to the rim. The stagnant inner-side
-        # closure gives U_outer = 2 |u_sheet| and dGamma/dt = -U_outer²/2.
-        bound = self.bound_solution(self.nodes, t)
-        edge = self.velocity(self.rims, self.sources(self.nodes, bound, t), t, probe_core=self.core)
+        # Evaluate the local shedding flux before adding any new vortons.
+        bound = self.bound_solution(t)
+        edge = self.velocity(self.rims, self.sources(bound, t), t, probe_core=self.core)
         radial = (edge*2*self.rim).sum(axis=-1)
         flux = 2*(edge[..., 0]**2 + radial**2)
         if self.distance is not None:
             # In the recirculating gap the rear rim can see reversed flow.
             # Reversing the incident side reverses the sense of the shear
-            # layer. Sum signed fluxes to retain one circulation per line.
+            # layer locally.
             flux[1] *= np.sign(edge[1, :, 0])
         heads = flux.mean(axis=1)
         self.shed_head = float(heads[0]) if self.distance is None else heads
-        self.gamma = np.append(self.gamma, -dt*self.shed_head)
-        self.birth = np.append(self.birth, np.full(len(heads), t))
-        self.remeshed = np.append(self.remeshed, np.zeros(len(heads), dtype=bool))
-        self.rim_disk = np.append(self.rim_disk, np.arange(1, len(heads)+1, dtype=np.int8))
-        self.nodes = np.concatenate((self.nodes, self.rims))
-        self.bound = self.bound_solution(self.nodes, t)
-        self._sources = self.sources(self.nodes, self.bound, t)
+        self.gamma = np.append(self.gamma, -dt*flux.ravel())
+        self.birth = np.append(self.birth, np.full(flux.size, t))
+        disk_ids = np.arange(1, len(heads)+1, dtype=np.int8)
+        self.rim_disk = np.append(self.rim_disk, np.repeat(disk_ids, self.nphi))
+        self.rim_index = np.append(self.rim_index, np.tile(np.arange(self.nphi), len(heads)))
+        self.nodes = np.concatenate((self.nodes, self.rims.reshape(-1, 3)))
+        self.dl = np.concatenate((self.dl, np.tile(self.rim_dl, (len(heads), 1))))
+        self.bound = self.bound_solution(t)
+        self._sources = self.sources(self.bound, t)
         self._load()

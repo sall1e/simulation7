@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from disk_wake import Config, Wake
-from rim_wake import DEFAULT_PERTURBATION
+from rim_wake import DEFAULT_DT, DEFAULT_PERTURBATION
 from wake_metrics import dimensional_load, measurements
 
 
@@ -146,12 +146,17 @@ def main(*, tandem=False):
         if tandem:
             command.add_argument("--distance", type=float, default=1.,
                                  help="center-to-center distance along x in disk diameters (default 1)")
-        command.add_argument("--dt", "--delta-tau", type=float, default=.1,
-                             help="dimensionless time per physical step (default 0.1)")
+        command.add_argument("--bounds", type=float, nargs=6,
+                             metavar=("XMIN", "XMAX", "YMIN", "YMAX", "ZMIN", "ZMAX"),
+                             help="fixed 3D view and vorton removal limits in world coordinates (D)")
+        command.add_argument("--no-stretching", dest="stretching", action="store_false",
+                             help="keep each vorton moment fixed at its release value")
+        command.add_argument("--dt", "--delta-tau", type=float, default=DEFAULT_DT,
+                             help="dimensionless time per physical step (default %(default)g)")
         command.add_argument("--duration", type=float, default=40., help="final tU/D (default 40)")
         command.add_argument("--average-from", type=float, help="start of averaging (default halfway)")
         command.add_argument("--resolution", type=int, default=12, help="disk resolution (default 12)")
-        command.add_argument("--nphi", type=int, default=32, help="particles per rim ring (default 32)")
+        command.add_argument("--nphi", type=int, default=32, help="vortons per disk per step (default 32)")
         command.add_argument("--tilt-deg", type=float, default=0.,
                              help="rotate the disk about y, moving +z toward +x (default 0)")
         command.add_argument("--perturbation", type=float, default=DEFAULT_PERTURBATION,
@@ -187,7 +192,7 @@ def main(*, tandem=False):
                 from wake_plot import live_mesh
                 live_mesh(args.resolution, args.duration, average_from, delta_tau=args.dt, nphi=args.nphi,
                           perturbation=args.perturbation, backend=args.backend, tilt_deg=args.tilt_deg,
-                          distance=distance)
+                          distance=distance, stretching=args.stretching, bounds=args.bounds)
             else:
                 from rim_run import run_rim
                 name = default_results.name
@@ -198,7 +203,8 @@ def main(*, tandem=False):
                 output = args.output or default_results.with_name(name)
                 run_rim(args.resolution, args.nphi, args.dt, args.duration, average_from,
                         args.frame_stride, output, perturbation=args.perturbation,
-                        backend=args.backend, tilt_deg=args.tilt_deg, distance=distance)
+                        backend=args.backend, tilt_deg=args.tilt_deg, distance=distance,
+                        stretching=args.stretching, bounds=args.bounds)
         except ValueError as exc:
             parser.error(str(exc))
     elif args.command == "legacy-run":

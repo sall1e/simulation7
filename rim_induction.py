@@ -5,19 +5,44 @@ import warnings
 
 import numpy as np
 
-from disk_wake import velocity as numpy_velocity
+from disk_wake import velocity
+
+
+def numpy_velocity(targets, positions, moments, core, directions=None):
+    """Optionally return (direction · grad) u at each target with sources fixed."""
+    if directions is None:
+        return velocity(targets, positions, moments, core)
+    u = np.empty_like(targets, dtype=float)
+    du = np.empty_like(u)
+    batch = max(1, 65536 // max(1, len(positions)))
+    for start in range(0, len(targets), batch):
+        block = slice(start, start+batch)
+        d = targets[block, None]-positions
+        v = directions[block, None]
+        r2 = np.sum(d*d, axis=-1) + core**2
+        k = 1/(4*np.pi*r2*np.sqrt(r2))
+        # Differentiate both d and the softened inverse-cube factor.
+        projected = 3*np.sum(d*v, axis=-1)/r2
+        u[block] = np.einsum("ij,ijk->ik", k, np.cross(moments, d))
+        du[block] = np.einsum("ij,ijk->ik", k, np.cross(moments, v-projected[..., None]*d))
+    return u, du
 
 
 # One warp per target. Source columns are contiguous, and there is no
 # targets-by-sources allocation. Use double precision even for the reduction.
 _KERNEL = r"""
 extern "C" __global__ void induce(const double* p, const double* s,
-                                int n, int m, double* u) {
+                                int n, int m, double* u, const double* v, double* du) {
     int i = (blockIdx.x * blockDim.x + threadIdx.x) / 32;
     int lane = threadIdx.x % 32;
     if (i >= n) return;
     double x = p[3*i], y = p[3*i+1], z = p[3*i+2];
     double ux = 0, uy = 0, uz = 0;
+    double vx = 0, vy = 0, vz = 0;
+    double gx = 0, gy = 0, gz = 0;
+    if (v) {
+        vx = v[3*i]; vy = v[3*i+1]; vz = v[3*i+2];
+    }
     for (int j = lane; j < m; j += 32) {
         double dx = x-s[j], dy = y-s[m+j], dz = z-s[2*m+j];
         double a = s[3*m+j], b = s[4*m+j], c = s[5*m+j];
@@ -26,16 +51,33 @@ extern "C" __global__ void induce(const double* p, const double* s,
         ux += (b*dz-c*dy)*k;
         uy += (c*dx-a*dz)*k;
         uz += (a*dy-b*dx)*k;
+        if (v) {
+            double f = 3*(dx*vx+dy*vy+dz*vz)*inv*inv;
+            double ex = vx-f*dx, ey = vy-f*dy, ez = vz-f*dz;
+            gx += (b*ez-c*ey)*k;
+            gy += (c*ex-a*ez)*k;
+            gz += (a*ey-b*ex)*k;
+        }
     }
     for (int d = 16; d > 0; d /= 2) {
         ux += __shfl_down_sync(0xffffffff, ux, d);
         uy += __shfl_down_sync(0xffffffff, uy, d);
         uz += __shfl_down_sync(0xffffffff, uz, d);
+        if (v) {
+            gx += __shfl_down_sync(0xffffffff, gx, d);
+            gy += __shfl_down_sync(0xffffffff, gy, d);
+            gz += __shfl_down_sync(0xffffffff, gz, d);
+        }
     }
     if (!lane) {
         u[3*i] = ux;
         u[3*i+1] = uy;
         u[3*i+2] = uz;
+        if (v) {
+            du[3*i] = gx;
+            du[3*i+1] = gy;
+            du[3*i+2] = gz;
+        }
     }
 }
 """
@@ -46,16 +88,27 @@ def _cuda_velocity():
     import cupy as cp
     kernel = cp.RawKernel(_KERNEL, "induce")
 
-    def cuda_velocity(targets, positions, moments, core):
+    def cuda_velocity(targets, positions, moments, core, directions=None):
         n, m = len(targets), len(positions)
         if not n or not m:
-            return np.zeros((n, 3))
+            zero = np.zeros((n, 3))
+            return zero if directions is None else (zero, zero.copy())
         sources = np.empty((7, m))
         sources[:3], sources[3:6], sources[6] = positions.T, moments.T, core**2
         points = cp.asarray(targets, dtype=cp.float64, order="C")
         out = cp.empty((n, 3), dtype=cp.float64)
-        kernel(((n+3)//4,), (128,), (points, cp.asarray(sources), np.int32(n), np.int32(m), out))
-        return cp.asnumpy(out)/(4*np.pi)
+        vector = derivative = np.uint64(0)
+        if directions is not None:
+            if directions.shape != targets.shape:
+                raise ValueError("expected one direction per target")
+            vector = cp.asarray(directions, dtype=cp.float64, order="C")
+            derivative = cp.empty_like(out)
+        kernel(((n+3)//4,), (128,), (points, cp.asarray(sources), np.int32(n), np.int32(m),
+                                     out, vector, derivative))
+        u = cp.asnumpy(out)/(4*np.pi)
+        if directions is None:
+            return u
+        return u, cp.asnumpy(derivative)/(4*np.pi)
 
     # Compile and run once here so auto selection can recover from a missing
     # runtime/driver before starting a simulation.

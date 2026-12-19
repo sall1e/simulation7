@@ -1,4 +1,5 @@
 python simulate.py live --perturbation 0
+python simulate.py live --tilt-deg 15
 
 python simulate.py run --duration 200 --perturbation 0 --output results/rim3d_tau200
 python simulate.py run --duration 200 --perturbation 0 --tilt-deg 15 --output results/rim3d_tilt_15_tau200
